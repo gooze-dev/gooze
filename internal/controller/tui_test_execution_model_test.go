@@ -103,17 +103,29 @@ func TestTestExecutionModel_BaselineProgress(t *testing.T) {
 	m = m.handleWindowSize(tea.WindowSizeMsg{Width: 100, Height: 30})
 	started := time.Now()
 	cmdCheck := domain.BaselineCheck{Directory: "/project/cmd", Package: "./cmd", Started: started, Timeout: 2 * time.Minute}
-	otherCheck := domain.BaselineCheck{Directory: "/project/pkg", Package: "./pkg", Started: started}
-
-	var model tea.Model = m
-	for _, msg := range []tea.Msg{cmdCheck, otherCheck, tickMsg(started.Add(55 * time.Second))} {
-		model, _ = model.Update(msg)
+	otherChecks := []domain.BaselineCheck{
+		{Directory: "/project/pkg", Package: "./pkg", Started: started},
+		{Directory: "/project/disabled", Package: "./disabled", Started: started, Timeout: -time.Second},
+		{Directory: "/project/short", Package: "./short", Started: started, Timeout: time.Nanosecond},
 	}
+
+	model, _ := m.Update(cmdCheck)
+	if view := model.(testExecutionModel).renderThreadBox(); !strings.Contains(view, "elapsed 0s, timeout 2m0s") {
+		t.Fatalf("View before the first tick:\n%s", view)
+	}
+
+	for _, check := range otherChecks {
+		model, _ = model.Update(check)
+	}
+
+	model, _ = model.Update(tickMsg(started.Add(55 * time.Second)))
 
 	view := model.(testExecutionModel).renderThreadBox()
 	for _, want := range []string{
 		"Checking baseline tests for ./cmd (elapsed 55s, timeout 2m0s)",
 		"Checking baseline tests for ./pkg (elapsed 55s)",
+		"Checking baseline tests for ./disabled (elapsed 55s)",
+		"Checking baseline tests for ./short (elapsed 55s, timeout 1ns)",
 		"Thread 0: idle",
 	} {
 		if !strings.Contains(view, want) {
@@ -122,9 +134,13 @@ func TestTestExecutionModel_BaselineProgress(t *testing.T) {
 	}
 
 	cmdCheck.Done, cmdCheck.TimedOut = true, true
-	otherCheck.Done = true
 	model, _ = model.Update(cmdCheck)
-	model, _ = model.Update(otherCheck)
+
+	for _, check := range otherChecks {
+		check.Done = true
+		model, _ = model.Update(check)
+	}
+
 	view = model.(testExecutionModel).renderThreadBox()
 	if strings.Contains(view, "Checking baseline tests") ||
 		!strings.Contains(view, "Baseline tests timed out for ./cmd; mutants skipped") {

@@ -174,6 +174,8 @@ tests of ./flaky don't finish within the mutation timeout without any mutation (
 Fix these tests (go test should pass), then run gooze again.`, err.Error())
 	assert.Equal(t, []string{"ok/min.go"}, saved)
 	require.Len(t, checks, 6, "each package should report one start and one finish")
+	assert.True(t, checks[1].Done)
+	assert.False(t, checks[1].TimedOut, "a failing test did not time out")
 	start := checks[2]
 	assert.Equal(t, "./flaky", start.Package)
 	assert.False(t, start.Started.IsZero())
