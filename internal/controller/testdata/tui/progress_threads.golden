@@ -4,18 +4,18 @@
                                                             
   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░      
                                                             
-╭────────────────────────────────────────────────────────╮  
-│ Thread  0: ID: abcd internal/adapter/some/deeply/ne…   │  
-│ Thread  1: idle                                        │  
-│ Thread  2: idle                                        │  
-│ Thread  3: idle                                        │  
-│ Thread  4: idle                                        │  
-│ Thread  5: idle                                        │  
-│ Thread  6: idle                                        │  
-│ Thread  7: idle                                        │  
-│ Thread  8: idle                                        │  
-│ Thread  9: idle                                        │  
-│ Thread 10: calc.go                                     │  
-╰────────────────────────────────────────────────────────╯  
+  ╭──────────────────────────────────────────────────────╮  
+  │ Thread  0: ID: abcd internal/adapter/some/deeply/ne… │  
+  │ Thread  1: idle                                      │  
+  │ Thread  2: idle                                      │  
+  │ Thread  3: idle                                      │  
+  │ Thread  4: idle                                      │  
+  │ Thread  5: idle                                      │  
+  │ Thread  6: idle                                      │  
+  │ Thread  7: idle                                      │  
+  │ Thread  8: idle                                      │  
+  │ Thread  9: idle                                      │  
+  │ Thread 10: calc.go                                   │  
+  ╰──────────────────────────────────────────────────────╯  
                                                             
                       Press q to quit                       
