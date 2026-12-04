@@ -168,7 +168,6 @@ tests of ./broken fail without any mutation (2 mutants)
     FAIL
 
 tests of ./flaky don't finish within the mutation timeout without any mutation (1 mutant)
-    Last test started: TestNet/connect
     === RUN   TestNet
     === RUN   TestNet/connect
 
@@ -180,7 +179,7 @@ Fix these tests (go test should pass), then run gooze again.`, err.Error())
 	assert.False(t, start.Started.IsZero())
 	assert.Equal(t, 2*time.Minute, start.Timeout)
 	assert.False(t, start.Done)
-	start.Done, start.TimedOut, start.LastTest = true, true, "TestNet/connect"
+	start.Done, start.TimedOut = true, true
 	assert.Equal(t, start, checks[3])
 }
 

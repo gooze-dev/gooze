@@ -130,11 +130,8 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 			progress.Done = true
 
 			var failing *FailingTestsError
-			if errors.As(err, &failing) && failing.timedOut() {
-				progress.TimedOut = true
-				progress.LastTest = lastStartedTest(failing.Output)
-			}
 
+			progress.TimedOut = errors.As(err, &failing) && failing.timedOut()
 			reporter.DisplayBaselineCheck(progress)
 		}
 
@@ -144,18 +141,6 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 
 func (e *FailingTestsError) timedOut() bool {
 	return e.TimedOut && !e.OverMemory && !e.OverDisk
-}
-
-func lastStartedTest(output string) string {
-	var last string
-
-	for line := range strings.SplitSeq(output, "\n") {
-		if name, ok := strings.CutPrefix(line, "=== RUN   "); ok {
-			last = strings.TrimSpace(name)
-		}
-	}
-
-	return last
 }
 
 // untestedPackage is a package whose tests fail without any mutation, and how
@@ -207,12 +192,6 @@ func (u *untestedPackages) err() error {
 	for _, name := range u.order {
 		pkg := u.byPkg[name]
 		fmt.Fprintf(&b, "\n\n%s (%s)", pkg.err.Error(), plural(pkg.mutants, "mutant", "mutants"))
-
-		if pkg.err.timedOut() {
-			if test := lastStartedTest(pkg.err.Output); test != "" {
-				fmt.Fprintf(&b, "\n    Last test started: %s", test)
-			}
-		}
 
 		for _, line := range lastLines(pkg.err.Output, failingOutputLines) {
 			b.WriteString("\n    " + line)
