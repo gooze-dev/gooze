@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"io"
+	"time"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 )
@@ -55,4 +56,22 @@ type Reporter interface {
 	// WriteReportSummary writes the text of a per-file summary to out, as
 	// DisplayReportSummary prints it.
 	WriteReportSummary(ctx context.Context, out io.Writer, summary ReportSummary) error
+}
+
+// BaselineCheck describes a shared package check before mutation testing.
+type BaselineCheck struct {
+	// Directory identifies the check even when separate modules use the same
+	// display package name.
+	Directory string
+	Package   string
+	Started   time.Time
+	Timeout   time.Duration
+	Done      bool
+	TimedOut  bool
+	LastTest  string
+}
+
+// BaselineReporter is implemented by UIs that show baseline checks.
+type BaselineReporter interface {
+	DisplayBaselineCheck(check BaselineCheck)
 }

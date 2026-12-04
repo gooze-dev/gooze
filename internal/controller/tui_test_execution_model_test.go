@@ -98,6 +98,38 @@ func TestTestExecutionModel_CountingPhase(t *testing.T) {
 	}
 }
 
+func TestTestExecutionModel_BaselineProgress(t *testing.T) {
+	m := newTestExecutionModel().handleConcurrency(concurrencyMsg{threads: 4}).handleUpcoming(upcomingMsg{count: 10})
+	started := time.Now()
+	cmdCheck := domain.BaselineCheck{Directory: "/project/cmd", Package: "./cmd", Started: started, Timeout: 2 * time.Minute}
+	otherCheck := domain.BaselineCheck{Directory: "/project/pkg", Package: "./pkg", Started: started}
+
+	var model tea.Model = m
+	for _, msg := range []tea.Msg{cmdCheck, otherCheck, tickMsg(started.Add(55 * time.Second))} {
+		model, _ = model.Update(msg)
+	}
+
+	view := model.View()
+	for _, want := range []string{
+		"Checking baseline tests for ./cmd (elapsed 55s, timeout 2m0s)",
+		"Checking baseline tests for ./pkg (elapsed 55s)",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("View missing %q:\n%s", want, view)
+		}
+	}
+
+	cmdCheck.Done, cmdCheck.TimedOut, cmdCheck.LastTest = true, true, "TestProgress"
+	otherCheck.Done = true
+	model, _ = model.Update(cmdCheck)
+	model, _ = model.Update(otherCheck)
+	view = model.View()
+	if strings.Contains(view, "Checking baseline tests") ||
+		!strings.Contains(view, "Baseline tests timed out for ./cmd; mutants skipped\nLast test started: TestProgress") {
+		t.Fatalf("View after the checks finished:\n%s", view)
+	}
+}
+
 func TestTestExecutionModel_CompletionClearsThread(t *testing.T) {
 	m := newTestExecutionModel()
 	m.threads = 2

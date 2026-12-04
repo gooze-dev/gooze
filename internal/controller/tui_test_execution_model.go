@@ -3,6 +3,8 @@ package controller
 import (
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,6 +130,9 @@ type testExecutionModel struct {
 	totalShards       int
 	threadFiles       map[int]string // Maps thread ID to current file being tested
 	threadMutationIDs map[int]string // Maps thread ID to current mutation ID
+	baselineChecks    map[string]domain.BaselineCheck
+	baselineTimeout   domain.BaselineCheck
+	now               time.Time
 	rendered          bool
 	counting          bool // true while the upfront count pass runs (before the total is known)
 	testingFinished   bool
@@ -164,6 +169,7 @@ func newTestExecutionModel() testExecutionModel {
 		delegate:          delegate,
 		threadFiles:       make(map[int]string),
 		threadMutationIDs: make(map[int]string),
+		baselineChecks:    make(map[string]domain.BaselineCheck),
 		lastSelected:      -1,
 	}
 }
@@ -202,17 +208,26 @@ func (m testExecutionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case upcomingMsg:
 		m = m.handleUpcoming(msg)
 
-	case mutationScoreMsg, updateNoticeMsg:
+	case domain.BaselineCheck, mutationScoreMsg, updateNoticeMsg:
 		m = m.handleHeaderMsg(msg)
 	}
 
 	return m, cmd
 }
 
-// handleHeaderMsg records values shown in the view headers: the final mutation
-// score and a newer-release notice.
+// handleHeaderMsg records status shown above the worker or results list.
 func (m testExecutionModel) handleHeaderMsg(msg tea.Msg) testExecutionModel {
 	switch msg := msg.(type) {
+	case domain.BaselineCheck:
+		if msg.Done {
+			delete(m.baselineChecks, msg.Directory)
+
+			if msg.TimedOut {
+				m.baselineTimeout = msg
+			}
+		} else {
+			m.baselineChecks[msg.Directory] = msg
+		}
 	case mutationScoreMsg:
 		m.mutationScore = msg.score
 		m.mutationScoreSet = true
@@ -304,10 +319,35 @@ func (m testExecutionModel) viewProgress() string {
 	return lipgloss.JoinVertical(lipgloss.Left,
 		title,
 		summary,
-		progressView,
+		joinLines(progressView, m.baselineStatus()),
 		threadsBox,
 		footer,
 	)
+}
+
+func (m testExecutionModel) baselineStatus() string {
+	var lines []string
+
+	for _, dir := range slices.Sorted(maps.Keys(m.baselineChecks)) {
+		check := m.baselineChecks[dir]
+		elapsed := max(m.now.Sub(check.Started), 0).Truncate(time.Second)
+
+		timing := fmt.Sprintf("elapsed %s", elapsed)
+		if check.Timeout > 0 {
+			timing += fmt.Sprintf(", timeout %s", check.Timeout)
+		}
+
+		lines = append(lines, fmt.Sprintf("Checking baseline tests for %s (%s)", check.Package, timing))
+	}
+
+	if check := m.baselineTimeout; check.TimedOut {
+		lines = append(lines, fmt.Sprintf("Baseline tests timed out for %s; mutants skipped", check.Package))
+		if check.LastTest != "" {
+			lines = append(lines, "Last test started: "+check.LastTest)
+		}
+	}
+
+	return strings.Join(lines, "\n")
 }
 
 // progressSummary renders the one-line "Progress / Threads / Shard" header.
@@ -743,7 +783,8 @@ func (m testExecutionModel) handleWindowSize(msg tea.WindowSizeMsg) testExecutio
 	return m
 }
 
-func (m testExecutionModel) handleTickMsg(_ tickMsg) (testExecutionModel, tea.Cmd) {
+func (m testExecutionModel) handleTickMsg(msg tickMsg) (testExecutionModel, tea.Cmd) {
+	m.now = time.Time(msg)
 	// Keep the UI responsive
 	if m.testingFinished && m.resultsList.FilterState() != list.Filtering {
 		m.animOffset++

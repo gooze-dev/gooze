@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -92,13 +93,21 @@ func (c *testChecks) check(dir string, run func() error) error {
 // checkTests checks that the tests of mutation's package pass without any
 // mutation, under the same timeout as a mutant. A check cut short by the run
 // ending passes, so the mutant reports the cancellation as before.
-func checkTests(ctx context.Context, checks *testChecks, ws Workspace, mutation m.Mutation, timeout time.Duration) error {
+func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Workspace, mutation m.Mutation, timeout time.Duration) error {
 	checker, ok := ws.(TestChecker)
 	if !ok || mutation.Source.Test == nil || mutation.Source.Origin == nil {
 		return nil
 	}
 
-	return checks.check(filepath.Dir(mutation.Source.Origin.FullPath), func() error {
+	dir := filepath.Dir(mutation.Source.Origin.FullPath)
+
+	return checks.check(dir, func() error {
+		progress := BaselineCheck{
+			Directory: dir,
+			Package:   packageOf(mutation.Source.Origin.ShortPath),
+			Started:   time.Now(),
+			Timeout:   timeout,
+		}
 		checkCtx := ctx
 
 		var cancel context.CancelFunc
@@ -107,12 +116,46 @@ func checkTests(ctx context.Context, checks *testChecks, ws Workspace, mutation 
 			defer cancel()
 		}
 
-		if err := checker.CheckTests(checkCtx, mutation); err != nil && ctx.Err() == nil {
-			return err
+		reporter, reportsProgress := w.progress.(BaselineReporter)
+		if reportsProgress {
+			reporter.DisplayBaselineCheck(progress)
 		}
 
-		return nil
+		err := checker.CheckTests(checkCtx, mutation)
+		if ctx.Err() != nil {
+			err = nil
+		}
+
+		if reportsProgress {
+			progress.Done = true
+
+			var failing *FailingTestsError
+			if errors.As(err, &failing) && failing.timedOut() {
+				progress.TimedOut = true
+				progress.LastTest = lastStartedTest(failing.Output)
+			}
+
+			reporter.DisplayBaselineCheck(progress)
+		}
+
+		return err
 	})
+}
+
+func (e *FailingTestsError) timedOut() bool {
+	return e.TimedOut && !e.OverMemory && !e.OverDisk
+}
+
+func lastStartedTest(output string) string {
+	var last string
+
+	for line := range strings.SplitSeq(output, "\n") {
+		if name, ok := strings.CutPrefix(line, "=== RUN   "); ok {
+			last = strings.TrimSpace(name)
+		}
+	}
+
+	return last
 }
 
 // untestedPackage is a package whose tests fail without any mutation, and how
@@ -164,6 +207,12 @@ func (u *untestedPackages) err() error {
 	for _, name := range u.order {
 		pkg := u.byPkg[name]
 		fmt.Fprintf(&b, "\n\n%s (%s)", pkg.err.Error(), plural(pkg.mutants, "mutant", "mutants"))
+
+		if pkg.err.timedOut() {
+			if test := lastStartedTest(pkg.err.Output); test != "" {
+				fmt.Fprintf(&b, "\n    Last test started: %s", test)
+			}
+		}
 
 		for _, line := range lastLines(pkg.err.Output, failingOutputLines) {
 			b.WriteString("\n    " + line)

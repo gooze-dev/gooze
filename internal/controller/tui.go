@@ -184,6 +184,11 @@ func (t *TUI) DisplayUpcomingTestsInfo(ctx context.Context, i int) {
 	t.send(upcomingMsg{count: i})
 }
 
+// DisplayBaselineCheck shows progress for a shared package check.
+func (t *TUI) DisplayBaselineCheck(check domain.BaselineCheck) {
+	t.send(check)
+}
+
 // DisplayStartingTestInfo shows info about the mutation test starting.
 func (t *TUI) DisplayStartingTestInfo(ctx context.Context, currentMutation m.Mutation, threadID int) {
 	if err := ctx.Err(); err != nil {
