@@ -68,7 +68,6 @@ type BaselineCheck struct {
 	Timeout   time.Duration
 	Done      bool
 	TimedOut  bool
-	LastTest  string
 }
 
 // BaselineReporter is implemented by UIs that show baseline checks.

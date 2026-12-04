@@ -215,7 +215,7 @@ func (m testExecutionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// handleHeaderMsg records status shown above the worker or results list.
+// handleHeaderMsg records status shown with the worker or results list.
 func (m testExecutionModel) handleHeaderMsg(msg tea.Msg) testExecutionModel {
 	switch msg := msg.(type) {
 	case domain.BaselineCheck:
@@ -319,14 +319,14 @@ func (m testExecutionModel) viewProgress() string {
 	return lipgloss.JoinVertical(lipgloss.Left,
 		title,
 		summary,
-		joinLines(progressView, m.baselineStatus()),
+		progressView,
 		threadsBox,
 		footer,
 	)
 }
 
-func (m testExecutionModel) baselineStatus() string {
-	var lines []string
+func (m testExecutionModel) baselineLines() []string {
+	lines := make([]string, 0, len(m.baselineChecks)+1)
 
 	for _, dir := range slices.Sorted(maps.Keys(m.baselineChecks)) {
 		check := m.baselineChecks[dir]
@@ -342,12 +342,9 @@ func (m testExecutionModel) baselineStatus() string {
 
 	if check := m.baselineTimeout; check.TimedOut {
 		lines = append(lines, fmt.Sprintf("Baseline tests timed out for %s; mutants skipped", check.Package))
-		if check.LastTest != "" {
-			lines = append(lines, "Last test started: "+check.LastTest)
-		}
 	}
 
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 // progressSummary renders the one-line "Progress / Threads / Shard" header.
@@ -381,7 +378,7 @@ func (m testExecutionModel) renderThreadBox() string {
 		threadLabelFormat = fmt.Sprintf("Thread %%%dd: %%s", digits)
 	}
 
-	threadLines := make([]string, 0, m.threads)
+	threadLines := m.baselineLines()
 
 	for i := range m.threads {
 		line := m.threadLineContent(i, fileBudget)
