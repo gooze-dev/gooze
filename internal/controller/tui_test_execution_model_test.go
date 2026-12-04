@@ -238,8 +238,8 @@ func TestTestExecutionModel_WindowSizeAndViews(t *testing.T) {
 	}
 
 	m = m.handleWindowSize(tea.WindowSizeMsg{Width: 80, Height: 30})
-	if m.progressBar.Width != 72 {
-		t.Fatalf("progress bar width = %d, want 72", m.progressBar.Width)
+	if m.progressBar.Width != 76 {
+		t.Fatalf("progress bar width = %d, want 76", m.progressBar.Width)
 	}
 
 	if got := m.View(); got != "Initializing test execution…\n" {

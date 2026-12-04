@@ -773,7 +773,7 @@ func (m testExecutionModel) handleWindowSize(msg tea.WindowSizeMsg) testExecutio
 	m.width = msg.Width
 	m.height = msg.Height
 
-	m.progressBar.Width = max(m.width-8, 20)
+	m.progressBar.Width = max(m.width-4, 20)
 
 	return m
 }
