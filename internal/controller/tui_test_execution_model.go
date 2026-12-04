@@ -326,11 +326,11 @@ func (m testExecutionModel) viewProgress() string {
 }
 
 func (m testExecutionModel) baselineLines() []string {
-	lines := make([]string, 0, len(m.baselineChecks)+1)
+	lines := make([]string, 0, len(m.baselineChecks))
 
 	for _, dir := range slices.Sorted(maps.Keys(m.baselineChecks)) {
 		check := m.baselineChecks[dir]
-		elapsed := max(m.now.Sub(check.Started), 0).Truncate(time.Second)
+		elapsed := max(m.now.Sub(check.Started).Truncate(time.Second), 0)
 
 		timing := fmt.Sprintf("elapsed %s", elapsed)
 		if check.Timeout > 0 {
