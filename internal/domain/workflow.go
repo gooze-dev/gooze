@@ -1686,7 +1686,7 @@ func (w *workflow) runMutation(
 	threadID int,
 	mutationTimeout time.Duration,
 ) mutationOutcome {
-	if err := checkTests(ctx, checks, ws, mutation, mutationTimeout); err != nil {
+	if err := w.checkTests(ctx, checks, ws, mutation, mutationTimeout); err != nil {
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, err: err}

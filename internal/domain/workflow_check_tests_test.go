@@ -45,9 +45,18 @@ func checkSource(dir, name string) rpt.Source {
 	}
 }
 
+type baselineReporter struct {
+	*domainmocks.MockReporter
+	checks []domain.BaselineCheck
+}
+
+func (r *baselineReporter) DisplayBaselineCheck(check domain.BaselineCheck) {
+	r.checks = append(r.checks, check)
+}
+
 // runChecked runs a workflow over mutations with ws as every worker's
-// workspace and returns its error and the short paths of the saved reports.
-func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutations []m.Mutation, args domain.TestArgs) (error, []string) {
+// workspace and returns its error, saved report paths and baseline events.
+func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutations []m.Mutation, args domain.TestArgs) (error, []string, []domain.BaselineCheck) {
 	t.Helper()
 
 	mockFSAdapter := domainmocks.NewMockSourceFSAdapter(t)
@@ -103,7 +112,8 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 	mockReportStore.EXPECT().RegenerateIndex(mock.Anything, mock.Anything).Return(nil).Maybe()
 	mockReportStore.EXPECT().SavePartial(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
-	wf := domain.NewWorkflow(mockFSAdapter, mockReportStore, mockReporter, mockOrchestrator, mockMutagen)
+	reporter := &baselineReporter{MockReporter: mockReporter}
+	wf := domain.NewWorkflow(mockFSAdapter, mockReportStore, reporter, mockOrchestrator, mockMutagen)
 
 	args.Paths = []m.Path{"./..."}
 	args.Reports = "reports"
@@ -112,7 +122,7 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 
 	err := wf.Test(ctx, args)
 
-	return err, saved
+	return err, saved, reporter.checks
 }
 
 func killedResult(mutation m.Mutation) m.Result {
@@ -138,11 +148,13 @@ func TestWorkflow_Test_SkipsPackagesWhoseTestsFail(t *testing.T) {
 		Output:  "=== RUN   TestMax\n    max_test.go:5: this test always fails\n--- FAIL: TestMax (0.00s)\nFAIL\n",
 	}).Once()
 	ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutations[2]).
-		Return(&domain.FailingTestsError{Package: "./flaky", TimedOut: true}).Once()
+		Return(&domain.FailingTestsError{
+			Package: "./flaky", TimedOut: true, Output: "=== RUN   TestNet\n=== RUN   TestNet/connect\n",
+		}).Once()
 	ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutations[3]).Return(nil).Once()
 	ws.MockWorkspace.EXPECT().Run(mock.Anything, mutations[3]).Return(killedResult(mutations[3]), nil).Once()
 
-	err, saved := runChecked(t, ctx, ws, mutations, domain.TestArgs{})
+	err, saved, checks := runChecked(t, ctx, ws, mutations, domain.TestArgs{MutationTimeout: 2 * time.Minute})
 
 	var coded *m.CodedError
 	require.ErrorAs(t, err, &coded)
@@ -156,9 +168,20 @@ tests of ./broken fail without any mutation (2 mutants)
     FAIL
 
 tests of ./flaky don't finish within the mutation timeout without any mutation (1 mutant)
+    Last test started: TestNet/connect
+    === RUN   TestNet
+    === RUN   TestNet/connect
 
 Fix these tests (go test should pass), then run gooze again.`, err.Error())
 	assert.Equal(t, []string{"ok/min.go"}, saved)
+	require.Len(t, checks, 6, "each package should report one start and one finish")
+	start := checks[2]
+	assert.Equal(t, "./flaky", start.Package)
+	assert.False(t, start.Started.IsZero())
+	assert.Equal(t, 2*time.Minute, start.Timeout)
+	assert.False(t, start.Done)
+	start.Done, start.TimedOut, start.LastTest = true, true, "TestNet/connect"
+	assert.Equal(t, start, checks[3])
 }
 
 // The check runs under the mutation timeout, when one is set.
@@ -184,7 +207,7 @@ func TestWorkflow_Test_ChecksTestsUnderTheMutationTimeout(t *testing.T) {
 				}).Once()
 			ws.MockWorkspace.EXPECT().Run(mock.Anything, mutation).Return(killedResult(mutation), nil).Once()
 
-			err, _ := runChecked(t, context.Background(), ws, []m.Mutation{mutation}, domain.TestArgs{MutationTimeout: tc.timeout})
+			err, _, _ := runChecked(t, context.Background(), ws, []m.Mutation{mutation}, domain.TestArgs{MutationTimeout: tc.timeout})
 			require.NoError(t, err)
 		})
 	}
@@ -200,7 +223,7 @@ func TestWorkflow_Test_ChecksOnlySourcesWithTests(t *testing.T) {
 	ws := newCheckingWorkspace(t)
 	ws.MockWorkspace.EXPECT().Run(mock.Anything, mutation).Return(killedResult(mutation), nil).Once()
 
-	err, _ := runChecked(t, context.Background(), ws, []m.Mutation{mutation}, domain.TestArgs{})
+	err, _, _ := runChecked(t, context.Background(), ws, []m.Mutation{mutation}, domain.TestArgs{})
 	require.NoError(t, err)
 
 	plain := new(domainmocks.MockWorkspace)
@@ -209,8 +232,9 @@ func TestWorkflow_Test_ChecksOnlySourcesWithTests(t *testing.T) {
 	tested := m.Mutation{ID: "o-2", Source: checkSource("ok", "min"), Type: mgen.Comparison}
 	plain.EXPECT().Run(mock.Anything, tested).Return(killedResult(tested), nil).Once()
 
-	err, _ = runChecked(t, context.Background(), plain, []m.Mutation{tested}, domain.TestArgs{})
+	err, _, checks := runChecked(t, context.Background(), plain, []m.Mutation{tested}, domain.TestArgs{})
 	require.NoError(t, err)
+	assert.Empty(t, checks)
 }
 
 // A check cut short by the run ending isn't a failing package: the mutant
@@ -230,11 +254,14 @@ func TestWorkflow_Test_CanceledCheckIsNotAFailure(t *testing.T) {
 	ws.MockWorkspace.EXPECT().Run(mock.Anything, mutation).
 		Return(m.Result{mutation.Type: {{MutationID: mutation.ID, Status: rpt.Timeout}}}, nil).Once()
 
-	err, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{})
+	err, _, checks := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{})
 
 	var failing *domain.FailingTestsError
 	assert.NotErrorAs(t, err, &failing)
 	assert.ErrorIs(t, err, context.Canceled, "the run ends as an interrupted one")
+	require.Len(t, checks, 2)
+	assert.True(t, checks[1].Done)
+	assert.False(t, checks[1].TimedOut)
 }
 
 // Failing tests outrank a breached threshold: the score leaves out the
@@ -253,7 +280,7 @@ func TestWorkflow_Test_FailingTestsOutrankAThreshold(t *testing.T) {
 	ws.MockWorkspace.EXPECT().Run(mock.Anything, mutations[1]).
 		Return(m.Result{mutations[1].Type: {{MutationID: mutations[1].ID, Status: rpt.Survived}}}, nil).Once()
 
-	err, _ := runChecked(t, context.Background(), ws, mutations, domain.TestArgs{Thresholds: domain.Thresholds{Total: 100}})
+	err, _, _ := runChecked(t, context.Background(), ws, mutations, domain.TestArgs{Thresholds: domain.Thresholds{Total: 100}})
 
 	var coded *m.CodedError
 	require.ErrorAs(t, err, &coded)
