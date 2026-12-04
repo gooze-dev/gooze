@@ -362,12 +362,10 @@ func (m testExecutionModel) renderThreadBox() string {
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(themeAccent).
 		Padding(0, 1).
-		Margin(1, 1, 1, 0).
-		Width(m.width - 4)
+		Margin(1, 2).
+		Width(m.width - 6)
 
-	// Width available for a thread line: the box width (m.width-4) minus its
-	// border (2) and padding (2).
-	fileBudget := m.width - 8
+	fileBudget := m.width - contentStyle.GetHorizontalFrameSize()
 	threadLabelFormat := ""
 
 	// Equivalent: with no threads there are no lines to label, so != 1 renders
