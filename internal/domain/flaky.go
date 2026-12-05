@@ -124,5 +124,6 @@ type baselinePolicy struct {
 }
 
 func (args TestArgs) baselinePolicy() baselinePolicy {
-	return baselinePolicy{runs: max(args.BaselineRuns, 1), skip: args.Flaky == FlakySkip}
+	// Equivalent: run.flaky is fail or skip, so == skip is >= skip.
+	return baselinePolicy{runs: max(args.BaselineRuns, 1), skip: args.Flaky == FlakySkip} //gooze:ignore comparison
 }
