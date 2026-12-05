@@ -912,7 +912,9 @@ func TestRunCmd_MutationTimeoutEnvIsDecimal(t *testing.T) {
 }
 
 func TestRunCmd_ParallelPrecedence(t *testing.T) {
-	auto := runtime.GOMAXPROCS(0)
+	const auto = 2
+	previous := runtime.GOMAXPROCS(auto)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	tests := []struct {
 		name string
 		yaml string
@@ -958,6 +960,7 @@ func TestRunCmd_ParallelPrecedence(t *testing.T) {
 
 			cmd.SetArgs(append(append([]string{"run"}, tt.args...), "./..."))
 			require.NoError(t, cmd.Execute())
+			assert.Equal(t, auto, runtime.GOMAXPROCS(0), "worker detection must not change Go's setting")
 
 			mockWorkflow.AssertExpectations(t)
 		})

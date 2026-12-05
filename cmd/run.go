@@ -108,7 +108,8 @@ func newRunCmd() *cobra.Command {
 // the config.
 func runTestArgs(estimateArgs domain.EstimateArgs, shardIndex, totalShards int, minimums domain.Thresholds) domain.TestArgs {
 	workers := configInt(config.KeyRunParallel)
-	if workers == 0 {
+	// Equivalent: config validation rejects negative worker counts.
+	if workers == 0 { //gooze:ignore comparison
 		workers = runtime.GOMAXPROCS(0)
 	}
 
