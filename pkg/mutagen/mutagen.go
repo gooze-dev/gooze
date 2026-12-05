@@ -27,7 +27,7 @@ var (
 	// Comparison mutates comparison operators (<, >, <=, >=, ==, !=). Version 2
 	// skips the mutant that is equivalent when one operand is a minimum of the
 	// other: v == "" is not mutated to v <= "", len(s) != 0 not to len(s) > 0.
-	Comparison = Type{Name: "comparison", Version: 2}
+	Comparison = Type{Name: "comparison", Version: 3}
 	// Logical mutates logical operators (&&, ||).
 	Logical = Type{Name: "logical", Version: 1}
 	// Unary mutates unary operators (-, +, !, ^).

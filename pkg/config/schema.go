@@ -93,6 +93,10 @@ func mutagenField() Field {
 				Name: "enum_bounds", Kind: KindBool, Default: false,
 				Doc: "Treat the lowest and highest constant of a defined integer type as its bounds, so v == Lowest isn't mutated to v <= Lowest. Only safe when no value of the type is converted from an arbitrary integer.",
 			},
+			{
+				Name: "subsumption", Kind: KindBool, Default: true,
+				Doc: "Generate only the replacements of a comparison that subsume the others: for a < b, <= and !=, since a test that tells either from < also tells >, >= and == from it. false generates all five; change it with --no-cache once, since stored results hold the other set.",
+			},
 		}},
 	}}
 }

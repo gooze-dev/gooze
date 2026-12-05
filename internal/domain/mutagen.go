@@ -34,8 +34,11 @@ type MutagenWithOptions interface {
 }
 
 // MutationOptions tune which mutations StreamMutationsWith generates. The
-// zero value generates them all.
+// zero value generates them all but the subsumed comparison replacements.
 type MutationOptions struct {
+	// AllReplacements generates the comparison replacements that others
+	// subsume too (mutagen.comparison.subsumption: false).
+	AllReplacements bool
 	// EnumBounds skips the comparison mutants that are equivalent when an
 	// enum's lowest and highest constants bound its type (mutagen.comparison.enum_bounds,
 	// see enumBoundMutants).
@@ -138,6 +141,7 @@ func (mg *mutagen) StreamMutationsWith(ctx context.Context, source rpt.Source, o
 		comparison: mg.comparisonFacts(ctx, source, mutationTypes),
 	}
 	typed.comparison.Equivalent = opts.Equivalent
+	typed.comparison.AllReplacements = opts.AllReplacements
 	checks := newBuildChecks(file, fset, typed)
 
 	walk := walkMutations
@@ -414,7 +418,12 @@ func (w *mutationWalk) visit(n ast.Node, rule string) bool {
 	mutations = sortEquivalent(mutations, n, w.fset, w.partlyEquivalent, w.ignore.equivalent)
 	mutations = w.checks.keepBuilding(w.mutationType, mutations, n, w.fset, w.content)
 
-	for _, mutation := range w.ignore.keepChanged(mutations, w.fset, w.file, w.content, w.mutationType) {
+	mutations = w.ignore.keepChanged(mutations, w.fset, w.file, w.content, w.mutationType)
+	if w.mutationType == mgen.Comparison && rule == "" && !w.checks.typed.comparison.AllReplacements {
+		mutations = subsumeComparisons(n, mutations, w.content)
+	}
+
+	for _, mutation := range mutations {
 		if rule != "" {
 			mutation.Equivalent = &m.Equivalent{Rule: rule}
 		}

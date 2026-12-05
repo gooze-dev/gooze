@@ -54,6 +54,7 @@ func TestConfigDefaults(t *testing.T) {
 		"run.go_cache_prewarm":           false,
 		"run.test_flags":                 []string{},
 		"mutagen.comparison.enum_bounds": false,
+		"mutagen.comparison.subsumption": true,
 		"arid.enabled":                   false,
 		"arid.rules":                     []string{},
 		"arid.calls":                     []string{},

@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,9 @@ type Facts struct {
 	// Equivalent generates the mutants the rules hold for equivalent too,
 	// each with its Equivalent set, instead of leaving them out.
 	Equivalent bool
+	// AllReplacements keeps every replacement of a comparison, also the ones
+	// another replacement subsumes (see SufficientComparisons).
+	AllReplacements bool
 }
 
 // The rules that hold a comparison mutant for equivalent, as reports name
@@ -80,6 +84,70 @@ func GenerateComparisonMutationsWith(n ast.Node, fset *token.FileSet, content []
 	}
 
 	return mutations
+}
+
+// Orderings is a set of the orders two operands can be in.
+type Orderings uint8
+
+// The orders two operands can be in.
+const (
+	Less Orderings = 1 << iota
+	Equal
+	Greater
+)
+
+// truth returns the orderings in which op holds.
+func truth(op token.Token) Orderings {
+	switch op {
+	case token.LSS:
+		return Less
+	case token.GTR:
+		return Greater
+	case token.LEQ:
+		return Less | Equal
+	case token.GEQ:
+		return Equal | Greater
+	case token.EQL:
+		return Equal
+	default:
+		return Less | Greater
+	}
+}
+
+// Differs returns the orderings in which replacing op with alt changes the
+// result: the inputs a test needs to tell the mutant from the original.
+func Differs(op, alt token.Token) Orderings {
+	return truth(op) ^ truth(alt)
+}
+
+// SufficientComparisons returns the candidate replacements of op that
+// subsume the others. A candidate is left out when another one differs from
+// op on a strict subset of its orderings, or on the same ones and comes
+// first, since a test telling that one from op tells it apart too. Orderings
+// in impossible can't occur and count for none, and a candidate that differs
+// on none of the rest is equivalent and left out too.
+func SufficientComparisons(op token.Token, candidates []token.Token, impossible Orderings) []token.Token {
+	var kept []token.Token
+
+	for i, alt := range candidates {
+		d := Differs(op, alt) &^ impossible
+		if d == 0 {
+			continue
+		}
+
+		subsumes := func(strict bool) func(token.Token) bool {
+			return func(other token.Token) bool {
+				od := Differs(op, other) &^ impossible
+				return od != 0 && od&^d == 0 && (!strict || od != d)
+			}
+		}
+
+		if !slices.ContainsFunc(candidates[:i], subsumes(false)) && !slices.ContainsFunc(candidates[i+1:], subsumes(true)) {
+			kept = append(kept, alt)
+		}
+	}
+
+	return kept
 }
 
 func isComparisonOp(op token.Token) bool {

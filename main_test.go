@@ -64,9 +64,9 @@ func TestRun_ConfiguredMutagensReuseResults(t *testing.T) {
 	args := []string{"run", "--no-update-check", "./..."}
 
 	for _, step := range []struct{ mutagens, want string }{
-		{"[]", "0 cached, 9 tested"},
-		{"[comparison]", "80.00% (4 killed, 1 survived; 0 cached, 5 tested)"},
-		{"[comparison]", "5 cached, 0 tested"},
+		{"[]", "0 cached, 6 tested"},
+		{"[comparison]", "50.00% (1 killed, 1 survived; 0 cached, 2 tested)"},
+		{"[comparison]", "2 cached, 0 tested"},
 	} {
 		writeFile(t, filepath.Join(module, "gooze.yaml"), "run:\n  mutagens: "+step.mutagens+"\n")
 

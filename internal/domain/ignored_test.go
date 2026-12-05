@@ -237,7 +237,7 @@ func sum[T int | int64](a, b T) T {
 
 	assert.Contains(t, ignored(false), "return k >= KindC")
 	assert.NotContains(t, ignored(true), "return k >= KindC", "an enum bound mutant is left out without a directive")
-	assert.Contains(t, ignored(true), "return k != KindC")
+	assert.Contains(t, ignored(true), "return k > KindC")
 }
 
 func TestMutagen_IgnoredHonoursLineDirectives(t *testing.T) {

@@ -245,7 +245,8 @@ func runEstimateArgs(args []string) domain.EstimateArgs {
 
 		ProjectMutagens: projectMutagens,
 
-		EnumBounds: viper.GetBool(config.KeyMutagenComparisonEnumBounds),
+		EnumBounds:      viper.GetBool(config.KeyMutagenComparisonEnumBounds),
+		AllReplacements: !viper.GetBool(config.KeyMutagenComparisonSubsumption),
 		GoCache: domain.GoCache{
 			Mode:    domain.GoCacheMode(viper.GetString(config.KeyRunGoCache)),
 			SizeMB:  configInt(config.KeyRunGoCacheSize),

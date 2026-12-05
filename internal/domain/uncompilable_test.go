@@ -105,8 +105,8 @@ func TestMutagen_ComparisonSkipsOrderingOfUnorderedTypes(t *testing.T) {
 	lines := changedLines(streamWithTypes(t, uncompilableSrc, true, mgen.Comparison))
 
 	// a == b, p != nil, 1 == e and e == 1 keep only their != or == mutant;
-	// x == y keeps all 5.
-	assert.Len(t, lines, 9)
+	// x == y keeps <= and >=, which subsume the rest.
+	assert.Len(t, lines, 6)
 
 	for _, line := range lines {
 		assert.NotRegexp(t, `a [<>]|p [<>]|1 [<>]|e [<>]`, line)
@@ -114,7 +114,7 @@ func TestMutagen_ComparisonSkipsOrderingOfUnorderedTypes(t *testing.T) {
 
 	// Without types, a == b keeps its ordering mutants (p != nil has only
 	// its == mutant either way).
-	assert.Len(t, streamWithTypes(t, uncompilableSrc, false, mgen.Comparison), 21)
+	assert.Len(t, streamWithTypes(t, uncompilableSrc, false, mgen.Comparison), 9)
 }
 
 func TestMutagen_ArithmeticSkipsZeroDivisors(t *testing.T) {

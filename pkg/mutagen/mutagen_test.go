@@ -11,7 +11,7 @@ func TestTypes(t *testing.T) {
 	assert.Equal(t, Type{Name: "arithmetic", Version: 1}, Arithmetic)
 	assert.Equal(t, Type{Name: "boolean", Version: 1}, Boolean)
 	assert.Equal(t, Type{Name: "numbers", Version: 1}, Numbers)
-	assert.Equal(t, Type{Name: "comparison", Version: 2}, Comparison)
+	assert.Equal(t, Type{Name: "comparison", Version: 3}, Comparison)
 	assert.Equal(t, Type{Name: "logical", Version: 1}, Logical)
 	assert.Equal(t, Type{Name: "unary", Version: 1}, Unary)
 	assert.Equal(t, Type{Name: "bitwise", Version: 1}, Bitwise)
@@ -83,7 +83,7 @@ func TestIsValid(t *testing.T) {
 
 func TestVersions(t *testing.T) {
 	assert.Equal(t, map[string]int{
-		"arithmetic": 1, "boolean": 1, "numbers": 1, "comparison": 2, "logical": 1,
+		"arithmetic": 1, "boolean": 1, "numbers": 1, "comparison": 3, "logical": 1,
 		"unary": 1, "bitwise": 1, "increment": 1, "assignment": 1, "branch": 1, "statement": 1, "loop": 1,
 	}, Versions())
 }
