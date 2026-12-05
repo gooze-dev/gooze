@@ -49,6 +49,9 @@ type TestCommand interface {
 	SetTestFlags(flags []string)
 	SetMemoryLimit(limit int64)
 	SetDiskLimit(limit int64)
+	// SkipTests leaves tests out of the go test runs of the package pkg (as
+	// packageOf names it), for the rest of the run.
+	SkipTests(pkg string, tests []string)
 }
 
 // WithTestFlags passes each run's TestArgs.TestFlags to command.

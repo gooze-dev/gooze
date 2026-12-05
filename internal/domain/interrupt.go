@@ -29,6 +29,7 @@ type testedRun struct {
 	resumed     resumedFiles
 	started     time.Time // when the run started
 	timing      RunTiming // where the time of the tested mutants went
+	flaky       []FlakyTests
 }
 
 // partial reports whether the run left mutants untested.

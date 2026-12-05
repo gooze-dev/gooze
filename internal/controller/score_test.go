@@ -321,3 +321,12 @@ func TestRunReportsHint_CacheReset(t *testing.T) {
 	assert.Equal(t, "Stored results of files in scope used the cache key of another gooze version, so they are tested again.",
 		runReportsHint(domain.MutationScore{CacheReset: true}))
 }
+
+func TestRunReportsHint_Flaky(t *testing.T) {
+	score := domain.MutationScore{Flaky: []domain.FlakyTests{
+		{Package: "./a", Tests: []string{"TestX"}, Failed: 1, Runs: 3},
+		{Package: "./b", Tests: []string{"TestY", "TestZ"}, Failed: 2, Runs: 3},
+	}}
+
+	assert.Equal(t, "Flaky tests skipped: ./a: TestX (failed in 1 of 3 runs); ./b: TestY, TestZ (failed in 2 of 3 runs).", runReportsHint(score))
+}

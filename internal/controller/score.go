@@ -61,6 +61,8 @@ func runReportsHint(score domain.MutationScore) string {
 		reports = fmt.Sprintf("Reports of this run are in %s; add them to the main reports with gooze report merge.", score.ReportsDir)
 	}
 
+	flaky := flakyHint(score.Flaky)
+
 	thresholds := ""
 	if score.ThresholdsSkipped {
 		thresholds = "Thresholds are not checked on a shard; gooze report merge checks them on all the results."
@@ -71,7 +73,7 @@ func runReportsHint(score domain.MutationScore) string {
 		reset = "Stored results of files in scope used the cache key of another gooze version, so they are tested again."
 	}
 
-	return joinLines(reset, reports, thresholds)
+	return joinLines(reset, reports, flaky, thresholds)
 }
 
 func scoreBreakdown(score domain.MutationScore) string {
@@ -230,4 +232,18 @@ func roundDuration(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%.2gs", d.Seconds())
 	}
+}
+
+// flakyHint names the flaky tests a run skipped, or returns "".
+func flakyHint(flaky []domain.FlakyTests) string {
+	if len(flaky) == 0 {
+		return ""
+	}
+
+	names := make([]string, 0, len(flaky))
+	for _, f := range flaky {
+		names = append(names, f.String())
+	}
+
+	return "Flaky tests skipped: " + strings.Join(names, "; ") + "."
 }
