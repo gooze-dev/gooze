@@ -1720,14 +1720,10 @@ func (w *workflow) runMutation(
 	watch *failFastWatch,
 ) mutationOutcome {
 	check := checks.forMutation(mutation)
-	if check != nil && check.overlay != nil {
+	if check != nil && checks.workspace != WorkspaceDeepCopy {
 		// Overlay tests share their package's working directory.
-		select {
-		case check.overlay <- struct{}{}:
-			defer func() { <-check.overlay }()
-		case <-ctx.Done():
-			// Cancellation is handled below, even if the slot was also ready.
-		}
+		check.overlay.Lock()
+		defer check.overlay.Unlock()
 	}
 
 	if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {

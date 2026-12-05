@@ -68,7 +68,7 @@ type testChecks struct {
 type testCheck struct {
 	once    sync.Once
 	err     error
-	overlay chan struct{}
+	overlay sync.Mutex
 }
 
 func newTestChecks(workspace WorkspaceMode) *testChecks {
@@ -90,10 +90,6 @@ func (c *testChecks) forPackage(dir string) *testCheck {
 	entry, ok := c.pkgs[dir]
 	if !ok {
 		entry = &testCheck{}
-		if c.workspace != WorkspaceDeepCopy {
-			entry.overlay = make(chan struct{}, 1)
-		}
-
 		c.pkgs[dir] = entry
 	}
 
