@@ -71,42 +71,58 @@ func Serve(in io.Reader, out io.Writer, shared, layerDir string) error {
 	}
 }
 
-// readRequest reads the next request, a JSON object on a line of its own as
-// the go command writes it. It returns false at the end of the input.
-func readRequest(r *bufio.Reader) (request, bool, error) {
-	for {
-		line, err := r.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			var req request
+// maxBlankLines bounds the blank lines read before a request or a body: the
+// go command writes one after each request.
+const maxBlankLines = 8
 
-			return req, true, json.Unmarshal(line, &req)
+// errBlankLines reports more blank lines than the go command writes.
+var errBlankLines = errors.New("too many blank lines")
+
+// readLine returns the next line that isn't blank, trimmed; at the end of
+// the input it returns nil and io.EOF.
+func readLine(r *bufio.Reader) ([]byte, error) {
+	for range maxBlankLines {
+		line, err := r.ReadBytes('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
 		}
 
-		if errors.Is(err, io.EOF) {
-			return request{}, false, nil
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			return trimmed, nil
 		}
 
 		if err != nil {
-			return request{}, false, err
+			return nil, err
 		}
 	}
+
+	return nil, errBlankLines
+}
+
+// readRequest reads the next request, a JSON object on a line of its own as
+// the go command writes it. It returns false at the end of the input.
+func readRequest(r *bufio.Reader) (request, bool, error) {
+	line, err := readLine(r)
+	if errors.Is(err, io.EOF) {
+		return request{}, false, nil
+	}
+
+	if err != nil {
+		return request{}, false, err
+	}
+
+	var req request
+
+	return req, true, json.Unmarshal(line, &req)
 }
 
 // readBody reads a put's body: a JSON string of base64 on a line of its own,
 // as the go command writes it. It decodes the base64 itself, several times
 // faster than encoding/json for the megabytes of a package archive.
 func readBody(r *bufio.Reader, size int64) ([]byte, error) {
-	var quoted []byte
-
-	for {
-		line, err := r.ReadBytes('\n')
-		if quoted = bytes.TrimSpace(line); len(quoted) > 0 {
-			break
-		}
-
-		if err != nil {
-			return nil, err
-		}
+	quoted, err := readLine(r)
+	if err != nil {
+		return nil, err
 	}
 
 	b64, opened := bytes.CutPrefix(quoted, []byte(`"`))

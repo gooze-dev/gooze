@@ -182,6 +182,7 @@ func TestReadBody(t *testing.T) {
 		"after a blank line":    {"\n  \n" + `"YWJj"` + "\n", 3, "abc", ""},
 		"at the end of input":   {`"YWJj"`, 3, "abc", ""},
 		"empty":                 {`""` + "\n", 0, "", ""},
+		"standard alphabet":     {`"+/8="` + "\n", 2, "\xfb\xff", ""},
 		"shorter than its size": {`"YWJj"` + "\n", 4, "", "has 3 bytes, not 4"},
 		"longer than its size":  {`"YWJj"` + "\n", 2, "", "has 3 bytes, not 2"},
 		"not a string":          {`YWJj` + "\n", 3, "", "not a JSON string"},
@@ -250,4 +251,34 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	w.left--
 
 	return w.Buffer.Write(p)
+}
+
+// partReader returns part of a line, then fails.
+type partReader struct{ sent bool }
+
+func (r *partReader) Read(p []byte) (int, error) {
+	if r.sent {
+		return 0, errors.New("broken")
+	}
+
+	r.sent = true
+
+	return copy(p, `{"ID":1`), nil
+}
+
+func TestReadRequest_ReadErrorAfterPartOfALine(t *testing.T) {
+	_, _, err := readRequest(bufio.NewReader(&partReader{}))
+	require.EqualError(t, err, "broken")
+
+	_, err = readBody(bufio.NewReader(&partReader{}), 1)
+	require.EqualError(t, err, "broken")
+}
+
+func TestReadLine_BlankLinesAreBounded(t *testing.T) {
+	_, err := readLine(bufio.NewReader(strings.NewReader(strings.Repeat("\n", maxBlankLines) + "x\n")))
+	require.ErrorIs(t, err, errBlankLines)
+
+	line, err := readLine(bufio.NewReader(strings.NewReader(strings.Repeat("\n", maxBlankLines-1) + " x \n")))
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(line))
 }
