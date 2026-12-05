@@ -83,3 +83,23 @@ func TestSubsumeComparisons_NotAComparison(t *testing.T) {
 	assert.Equal(t, all, subsumeComparisons(call, all, content))
 	assert.True(t, strings.Contains(string(content), "a < b"))
 }
+
+func TestSubsumeComparisons_EquivalentMutantsAddUp(t *testing.T) {
+	// Two rules hold != (greater) and <= (equal) for equivalent: only less
+	// can occur, and >, >= and == all differ there alone.
+	expr, content, all := comparisonMutants(t, "a < b", ">", "<=", ">=", "==", "!=")
+	all[1].Equivalent = &m.Equivalent{Rule: "a"}
+	all[4].Equivalent = &m.Equivalent{Rule: "b"}
+
+	assert.Equal(t, []string{">", "<=", "!="}, ids(subsumeComparisons(expr, all, content)))
+}
+
+func TestSubsumeComparisons_NoOrderingLeft(t *testing.T) {
+	// < (equal) and >= (less and greater) held for equivalent leave no
+	// ordering in which a replacement could differ.
+	expr, content, all := comparisonMutants(t, "a <= b", "<", ">", ">=", "==", "!=")
+	all[0].Equivalent = &m.Equivalent{Rule: "a"}
+	all[2].Equivalent = &m.Equivalent{Rule: "b"}
+
+	assert.Equal(t, []string{"<", ">="}, ids(subsumeComparisons(expr, all, content)))
+}

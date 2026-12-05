@@ -446,6 +446,9 @@ func TestSufficientComparisons(t *testing.T) {
 		{token.NEQ, Less, []token.Token{token.LSS, token.GEQ}},
 		// i < n in a counting loop: i never passes n.
 		{token.LSS, Greater, []token.Token{token.GTR, token.LEQ}},
+		// < and != both differ on equal alone, >= and == on less alone: the
+		// first of each is kept.
+		{token.LEQ, Greater, []token.Token{token.LSS, token.GEQ}},
 	} {
 		got := SufficientComparisons(tc.op, getComparisonAlternatives(tc.op), tc.impossible)
 		assert.Equal(t, tc.want, got, "%s without %03b", tc.op, tc.impossible)

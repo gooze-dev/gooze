@@ -6,7 +6,6 @@ import (
 	"go/parser"
 	"go/token"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,24 +129,33 @@ func SufficientComparisons(op token.Token, candidates []token.Token, impossible 
 	var kept []token.Token
 
 	for i, alt := range candidates {
-		d := Differs(op, alt) &^ impossible
-		if d == 0 {
-			continue
-		}
-
-		subsumes := func(strict bool) func(token.Token) bool {
-			return func(other token.Token) bool {
-				od := Differs(op, other) &^ impossible
-				return od != 0 && od&^d == 0 && (!strict || od != d)
-			}
-		}
-
-		if !slices.ContainsFunc(candidates[:i], subsumes(false)) && !slices.ContainsFunc(candidates[i+1:], subsumes(true)) {
+		// Equivalent: orderings are unsigned, so != 0 is > 0.
+		if d := Differs(op, alt) &^ impossible; d != 0 && !subsumed(op, candidates, i, d, impossible) { //gooze:ignore comparison
 			kept = append(kept, alt)
 		}
 	}
 
 	return kept
+}
+
+// subsumed reports whether another candidate than the i-th, which differs
+// from op on d, differs on a strict subset of d, or on d itself and comes
+// first.
+func subsumed(op token.Token, candidates []token.Token, i int, d, impossible Orderings) bool {
+	for j, other := range candidates {
+		if j == i {
+			continue
+		}
+
+		// Equivalent: orderings are unsigned, so == 0 is <= 0; a subset that
+		// isn't d is below it; and j == i is skipped above, so j < i is j <= i.
+		od := Differs(op, other) &^ impossible
+		if od != 0 && od&^d == 0 && (od != d || j < i) { //gooze:ignore comparison
+			return true
+		}
+	}
+
+	return false
 }
 
 func isComparisonOp(op token.Token) bool {

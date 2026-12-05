@@ -138,14 +138,9 @@ func walkIgnored(
 // markIgnored reports whether a directive ignores mutation, which a node on
 // nodeLine generates, or its code is arid, and then sets its line, functions
 // and why it is ignored: the directive's reason, else AridReason. The enum
-// bound mutants (see isEnumBoundMutant) are left out without a directive, so
-// they don't count.
+// bound mutants are left out before (see testedComparisons).
 func (ix ignoreIndex) markIgnored(mutation *m.Mutation, nodeLine int, fset *token.FileSet, tokenFile *token.File, content []byte, funcs funcIndex) bool {
 	offset := firstDifference(content, mutation.MutatedCode)
-	if ix.isEnumBoundMutant(mutation.Type, offset, mutation.MutatedCode) {
-		return false
-	}
-
 	changedLine := fset.PositionFor(tokenFile.Pos(offset), true).Line
 	replacement := func() string { return replacementOf(content, mutation.MutatedCode) }
 
@@ -319,11 +314,16 @@ func formatCounts(counts map[string]int) string {
 // without the directives: no enum bound mutant, and the replacements that
 // subsume the others unless all is set. Other mutants pass unchanged.
 func (ix ignoreIndex) testedComparisons(mutationType mgen.Type, n ast.Node, mutations []m.Mutation, content []byte, all bool) []m.Mutation {
-	if mutationType != mgen.Comparison || all {
+	if mutationType != mgen.Comparison {
 		return mutations
 	}
 
-	return subsumeComparisons(n, slices.DeleteFunc(mutations, func(mutation m.Mutation) bool {
+	mutations = slices.DeleteFunc(mutations, func(mutation m.Mutation) bool {
 		return ix.isEnumBoundMutant(mutationType, firstDifference(content, mutation.MutatedCode), mutation.MutatedCode)
-	}), content)
+	})
+	if all {
+		return mutations
+	}
+
+	return subsumeComparisons(n, mutations, content)
 }
