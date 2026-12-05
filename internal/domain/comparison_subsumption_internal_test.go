@@ -13,6 +13,9 @@ import (
 	m "gooze.dev/pkg/gooze/internal/model"
 )
 
+// comparisonFset is the file set of the last comparisonMutants.
+var comparisonFset *token.FileSet
+
 // comparisonMutants returns the expression of src, a < b style comparison in
 // the function body, and a mutant for each of ops.
 func comparisonMutants(t *testing.T, src string, ops ...string) (ast.Node, []byte, []m.Mutation) {
@@ -20,6 +23,7 @@ func comparisonMutants(t *testing.T, src string, ops ...string) (ast.Node, []byt
 
 	code := "package p\n\nfunc f(a, b int) bool { return " + src + " }\n"
 	fset := token.NewFileSet()
+	comparisonFset = fset
 	file, err := parser.ParseFile(fset, "p.go", code, 0)
 	require.NoError(t, err)
 
@@ -102,4 +106,29 @@ func TestSubsumeComparisons_NoOrderingLeft(t *testing.T) {
 	all[2].Equivalent = &m.Equivalent{Rule: "b"}
 
 	assert.Equal(t, []string{"<", ">="}, ids(subsumeComparisons(expr, all, content)))
+}
+
+func TestBuildChecks_OrderedOperands(t *testing.T) {
+	expr, _, _ := comparisonMutants(t, "a < b")
+	bin := expr.(*ast.BinaryExpr)
+
+	checksWith := func(integers, strings []ast.Expr) *buildChecks {
+		c := &buildChecks{fset: comparisonFset, typed: typeInfo{integers: map[Span]bool{}, strings: map[Span]bool{}}}
+		for _, e := range integers {
+			c.typed.integers[c.spanOf(e)] = true
+		}
+
+		for _, e := range strings {
+			c.typed.strings[c.spanOf(e)] = true
+		}
+
+		return c
+	}
+
+	assert.False(t, checksWith(nil, nil).orderedOperands(bin), "nothing known")
+	assert.True(t, checksWith([]ast.Expr{bin.X}, nil).orderedOperands(bin), "an integer on the left")
+	assert.True(t, checksWith([]ast.Expr{bin.Y}, nil).orderedOperands(bin), "an integer on the right")
+	assert.True(t, checksWith(nil, []ast.Expr{bin.X}).orderedOperands(bin), "a string on the left")
+	assert.True(t, checksWith(nil, []ast.Expr{bin.Y}).orderedOperands(bin), "a string on the right")
+	assert.False(t, checksWith([]ast.Expr{bin.X}, nil).orderedOperands(&ast.CallExpr{}), "not a comparison")
 }

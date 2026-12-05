@@ -256,12 +256,12 @@ func TestMutagen_PerOperatorIgnore(t *testing.T) {
 		{
 			name: "line ignore of one comparison", mutationType: mgen.Comparison,
 			src:  "package p\n\nfunc f(a, b int) bool {\n\treturn a < b //gooze:ignore comparison(!=)\n}\n",
-			want: []string{"return a <= b //gooze:ignore comparison(!=)", "return a > b //gooze:ignore comparison(!=)"},
+			want: []string{"return a <= b //gooze:ignore comparison(!=)", "return a == b //gooze:ignore comparison(!=)", "return a > b //gooze:ignore comparison(!=)", "return a >= b //gooze:ignore comparison(!=)"},
 		},
 		{
 			name: "leading line ignore of two comparisons", mutationType: mgen.Comparison,
 			src:  "package p\n\nfunc f(a, b int) bool {\n\t//gooze:ignore comparison(!=, ==)\n\treturn a < b\n}\n",
-			want: []string{"return a <= b", "return a > b"},
+			want: []string{"return a <= b", "return a > b", "return a >= b"},
 		},
 		{
 			name: "function ignore of one arithmetic operator", mutationType: mgen.Arithmetic,
@@ -304,17 +304,17 @@ func TestMutagen_PerOperatorIgnore(t *testing.T) {
 		{
 			name: "two-character operator replaced by one", mutationType: mgen.Comparison,
 			src:  "package p\n\nfunc f(a, b int) bool {\n\treturn a <= b //gooze:ignore comparison(<)\n}\n",
-			want: []string{"return a != b //gooze:ignore comparison(<)", "return a == b //gooze:ignore comparison(<)"},
+			want: []string{"return a != b //gooze:ignore comparison(<)", "return a == b //gooze:ignore comparison(<)", "return a > b //gooze:ignore comparison(<)", "return a >= b //gooze:ignore comparison(<)"},
 		},
 		{
 			name: "an unknown operator ignores nothing", mutationType: mgen.Comparison,
 			src:  "package p\n\nfunc f(a, b int) bool {\n\treturn a < b //gooze:ignore comparison(?)\n}\n",
-			want: []string{"return a != b //gooze:ignore comparison(?)", "return a <= b //gooze:ignore comparison(?)"},
+			want: []string{"return a != b //gooze:ignore comparison(?)", "return a <= b //gooze:ignore comparison(?)", "return a == b //gooze:ignore comparison(?)", "return a > b //gooze:ignore comparison(?)", "return a >= b //gooze:ignore comparison(?)"},
 		},
 		{
 			name: "another mutagen's list ignores nothing", mutationType: mgen.Comparison,
 			src:  "package p\n\nfunc f(a, b int) bool {\n\treturn a < b //gooze:ignore arithmetic(!=)\n}\n",
-			want: []string{"return a != b //gooze:ignore arithmetic(!=)", "return a <= b //gooze:ignore arithmetic(!=)"},
+			want: []string{"return a != b //gooze:ignore arithmetic(!=)", "return a <= b //gooze:ignore arithmetic(!=)", "return a == b //gooze:ignore arithmetic(!=)", "return a > b //gooze:ignore arithmetic(!=)", "return a >= b //gooze:ignore arithmetic(!=)"},
 		},
 		{
 			name: "a whole-mutagen ignore next to a list", mutationType: mgen.Comparison,

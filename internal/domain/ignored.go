@@ -117,7 +117,7 @@ func walkIgnored(
 		nodeLine := fset.PositionFor(n.Pos(), true).Line
 		mutations := checks.keepBuilding(mutationType, sortEquivalent(generateMutationsForNode(mutationType, n, fset, content, source, checks.typed.comparison), n, fset, partlyEquivalent, false), n, fset, content)
 
-		for _, mutation := range ignore.testedComparisons(mutationType, n, mutations, content, checks.typed.comparison.AllReplacements) {
+		for _, mutation := range ignore.testedComparisons(mutationType, n, mutations, content, checks.typed.comparison.AllReplacements || !checks.orderedOperands(n)) {
 			if !ignore.markIgnored(&mutation, nodeLine, fset, tokenFile, content, funcs) {
 				continue
 			}
@@ -312,7 +312,8 @@ func formatCounts(counts map[string]int) string {
 
 // testedComparisons returns the comparison mutants of n that a run would test
 // without the directives: no enum bound mutant, and the replacements that
-// subsume the others unless all is set. Other mutants pass unchanged.
+// subsume the others unless all is set (see orderedOperands). Other mutants
+// pass unchanged.
 func (ix ignoreIndex) testedComparisons(mutationType mgen.Type, n ast.Node, mutations []m.Mutation, content []byte, all bool) []m.Mutation {
 	if mutationType != mgen.Comparison {
 		return mutations

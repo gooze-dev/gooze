@@ -47,6 +47,22 @@ func subsumeComparisons(expr ast.Node, mutations []m.Mutation, content []byte) [
 	})
 }
 
+// orderedOperands reports whether type information knows an operand of n,
+// a comparison, to be an integer or a string: then less, equal and greater
+// are the only outcomes, which subsumeComparisons relies on. Floats have a
+// fourth (NaN), and an operand of unknown type may have no order, so their
+// comparisons keep every replacement.
+func (c *buildChecks) orderedOperands(n ast.Node) bool {
+	bin, ok := n.(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+
+	x, y := c.spanOf(bin.X), c.spanOf(bin.Y)
+
+	return c.typed.integers[x] || c.typed.integers[y] || c.typed.strings[x] || c.typed.strings[y]
+}
+
 // comparisonToken returns the comparison operator spelled op, or
 // token.ILLEGAL.
 func comparisonToken(op string) token.Token {
