@@ -157,7 +157,7 @@ func runField() Field {
 		},
 		{
 			Name: "flaky", Kind: KindEnum, Default: "fail", Enum: []string{"fail", "skip"},
-			Doc: "What a run does with flaky tests: fail leaves the package's mutants untested and names the tests; skip tests them without the flaky tests and lists them after the score.",
+			Doc: "What a run does with flaky tests: fail leaves the package's mutants untested and names the tests; skip tests them without the flaky tests, so more may survive, and lists them after the score; their results are cached like any other.",
 		},
 		{
 			Name: "test_flags", Kind: KindStringList, Default: []string{},
