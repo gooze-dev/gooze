@@ -537,3 +537,91 @@ func TestLocalTestRunnerAdapter_SkipFlags(t *testing.T) {
 	a.SkipTests(".", []string{"TestRoot"})
 	assert.Equal(t, []string{"-skip", `^(TestRoot)$`}, a.skipFlags("/w", "/w/p_test.go", nil), "the module's root package")
 }
+
+func TestParseCoverProfile(t *testing.T) {
+	profile := "mode: set\n" +
+		"example.com/p/a.go:3.20,5.2 1 1\n" +
+		"example.com/p/a.go:7.10,7.30 1 0\n" +
+		"example.com/p/sub/b.go:2.1,3.2 1 1\n" +
+		"example.com/p/a.go:3.20,5.2 1 1 extra\n" +
+		"example.com/p/a.go 1 1\n" +
+		"example.com/p/a.go:3.20,5.2 1\n" +
+		"example.com/p/a.go:3.20 1 1\n" +
+		"example.com/p/a.go:x.20,5.2 1 1\n" +
+		"example.com/p/a.go:3.x,5.2 1 1\n" +
+		"example.com/p/a.go:3.20,y.2 1 1\n" +
+		"example.com/p/a.go:3.20,5.y 1 1\n"
+
+	assert.Equal(t, map[string][]domain.CoverBlock{
+		"a.go": {{StartLine: 3, StartCol: 20, EndLine: 5, EndCol: 2, Run: true}, {StartLine: 7, StartCol: 10, EndLine: 7, EndCol: 30}},
+		"b.go": {{StartLine: 2, StartCol: 1, EndLine: 3, EndCol: 2, Run: true}},
+	}, parseCoverProfile(profile))
+}
+
+func TestAddProfile(t *testing.T) {
+	coverage := domain.NewTestCoverage()
+	addProfile(coverage, "TestA", "mode: set\nexample.com/p/a.go:3.20,5.2 1 1\nexample.com/p/a.go:7.1,8.2 1 0\n")
+
+	tests, measured := coverage.At("a.go", 4, 5)
+	assert.Equal(t, []string{"TestA"}, tests)
+	assert.True(t, measured)
+
+	tests, measured = coverage.At("a.go", 7, 3)
+	assert.Empty(t, tests, "a block the test didn't run")
+	assert.True(t, measured)
+}
+
+func TestParseTestList(t *testing.T) {
+	out := "TestA\nTestB\nExampleC\nBenchmarkD\nFuzzE\nTestÜber\nok  \texample.com/p\t0.002s\n"
+
+	assert.Equal(t, []string{"TestA", "TestB", "ExampleC", "FuzzE", "TestÜber"}, parseTestList(out))
+}
+
+func TestLocalTestRunnerAdapter_TestCoverage(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/p\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p.go"), []byte("package p\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Sub(a, b int) int {\n\treturn a - b\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p_test.go"), []byte("package p\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal()\n\t}\n}\n\nfunc TestSub(t *testing.T) {\n\tif Sub(3, 2) != 1 {\n\t\tt.Fatal()\n\t}\n}\n"), 0o600))
+
+	coverage, err := NewLocalTestRunnerAdapter().TestCoverage(context.Background(), dir, filepath.Join(dir, "p_test.go"))
+	require.NoError(t, err)
+
+	tests, measured := coverage.At("p.go", 4, 11)
+	assert.Equal(t, []string{"TestAdd"}, tests)
+	assert.True(t, measured)
+
+	tests, _ = coverage.At("p.go", 8, 11)
+	assert.Equal(t, []string{"TestSub"}, tests)
+
+	_, measured = coverage.At("p.go", 1, 1)
+	assert.False(t, measured, "the package clause")
+}
+
+func TestLocalTestRunnerAdapter_TestCoverageOfATestThatFailsAlone(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/p\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p.go"), []byte("package p\n\nvar m map[string]int\n\nfunc Init() { m = map[string]int{} }\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p_test.go"), []byte("package p\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { Init() }\n\nfunc TestB(t *testing.T) { m[\"a\"] = 1 }\n"), 0o600))
+
+	_, err := NewLocalTestRunnerAdapter().TestCoverage(context.Background(), dir, filepath.Join(dir, "p_test.go"))
+	require.ErrorContains(t, err, "TestB alone")
+}
+
+func TestLocalTestRunnerAdapter_SelectedAndMappedRunsSkipFlakyTests(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/p\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p.go"), []byte("package p\n\nfunc One() int {\n\treturn 1\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p_test.go"), []byte("package p\n\nimport \"testing\"\n\nfunc TestOne(t *testing.T) {\n\tif One() != 1 {\n\t\tt.Fatal()\n\t}\n}\n\nfunc TestFlaky(t *testing.T) { t.Fatal(\"flaky\") }\n"), 0o600))
+
+	a := NewLocalTestRunnerAdapter()
+	a.SkipTests(".", []string{"TestFlaky"})
+
+	coverage, err := a.TestCoverage(context.Background(), dir, filepath.Join(dir, "p_test.go"))
+	require.NoError(t, err, "TestFlaky is left out of the map")
+
+	tests, _ := coverage.At("p.go", 4, 2)
+	assert.Equal(t, []string{"TestOne"}, tests)
+
+	out, err := a.RunSelectedTests(context.Background(), dir, filepath.Join(dir, "p_test.go"), "", []string{"TestOne", "TestFlaky"})
+	require.NoError(t, err, out)
+}
