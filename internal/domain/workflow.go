@@ -1757,11 +1757,9 @@ func (w *workflow) runMutation(
 	limits mutantLimits,
 	watch *failFastWatch,
 ) mutationOutcome {
-	if checks.overlay && mutation.Source.Origin != nil && mutation.Source.Test != nil {
-		// Overlay tests share their package's working directory.
-		check := checks.entry(packageDir(mutation))
-		check.overlay.Lock()
-		defer check.overlay.Unlock()
+	// Overlay tests share their package's working directory.
+	if unlock := checks.lockOverlay(mutation); unlock != nil {
+		defer unlock()
 	}
 
 	if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {

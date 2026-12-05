@@ -166,6 +166,19 @@ func (c *testChecks) entry(dir string) *testCheck {
 	return entry
 }
 
+// lockOverlay serializes overlay tests within mutation's package directory and
+// returns the unlock function, or nil when no lock is needed.
+func (c *testChecks) lockOverlay(mutation m.Mutation) func() {
+	if c.overlay && mutation.Source.Origin != nil && mutation.Source.Test != nil {
+		check := c.entry(packageDir(mutation))
+		check.overlay.Lock()
+
+		return check.overlay.Unlock
+	}
+
+	return nil
+}
+
 // mutantTimeout returns the timeout of a mutant of the package in dir:
 // derived from its baseline time, or limit when the package has none.
 func (c *testChecks) mutantTimeout(dir string, limit time.Duration) time.Duration {
