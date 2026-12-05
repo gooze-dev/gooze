@@ -99,8 +99,10 @@ func (a *LocalTestRunnerAdapter) skipFlags(workDir, testFile string, flags []str
 	var kept []string
 
 	for _, flag := range flags {
+		// Unwrapped: go test splits a -skip on / and | outside parentheses,
+		// so the project's subtest skips keep working.
 		if value, ok := strings.CutPrefix(flag, "-skip="); ok {
-			pattern = "(" + value + ")|" + pattern
+			pattern = value + "|" + pattern
 			continue
 		}
 

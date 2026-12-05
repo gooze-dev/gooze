@@ -30,6 +30,18 @@ func TestBaselineVerdict(t *testing.T) {
 		require.ErrorIs(t, err, boom)
 	})
 
+	t.Run("a slow run", func(t *testing.T) {
+		for name, slow := range map[string]*FailingTestsError{
+			"timeout": {Package: "./p", TimedOut: true},
+			"memory":  {Package: "./p", OverMemory: true},
+			"disk":    {Package: "./p", OverDisk: true},
+		} {
+			flaky, err := baselineVerdict("./p", []error{nil, failA, slow})
+			require.ErrorIs(t, err, slow, name)
+			assert.Nil(t, flaky, name)
+		}
+	})
+
 	t.Run("fails in some runs", func(t *testing.T) {
 		flaky, err := baselineVerdict("./p", []error{nil, failA, nil, failAB})
 
