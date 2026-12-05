@@ -42,16 +42,51 @@ func TestRun_IsolatedGoCacheLeavesSharedCacheAlone(t *testing.T) {
 	}
 }
 
-func run(t *testing.T, dir string, env []string, name string, args ...string) {
+// TestRun_ConfiguredMutagensReuseResults runs the built gooze on a module
+// whose gooze.yaml sets run.mutagens, the mutagens of the project's full run:
+// the second run reuses the first one's results.
+func TestRun_ConfiguredMutagensReuseResults(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds gooze and a module")
+	}
+
+	tmp := t.TempDir()
+	gooze := filepath.Join(tmp, "gooze")
+	run(t, ".", nil, "go", "build", "-o", gooze, ".")
+
+	module := filepath.Join(tmp, "calc")
+	writeFile(t, filepath.Join(module, "go.mod"), "module calc\n\ngo 1.24\n")
+	writeFile(t, filepath.Join(module, "calc.go"), "package calc\n\nfunc Add(a, b int) int { return a + b }\n\nfunc Max(a, b int) int {\n\tif a > b {\n\t\treturn a\n\t}\n\n\treturn b\n}\n")
+	writeFile(t, filepath.Join(module, "calc_test.go"), "package calc\n\nimport \"testing\"\n\nfunc TestCalc(t *testing.T) {\n\tif Add(2, 3) != 5 || Max(2, 1) != 2 || Max(1, 2) != 2 {\n\t\tt.Fatal(\"calc\")\n\t}\n}\n")
+
+	env := []string{"GOFLAGS=-buildvcs=false"}
+	args := []string{"run", "--no-update-check", "./..."}
+
+	for _, step := range []struct{ mutagens, want string }{
+		{"[comparison, arithmetic]", "0 cached, 9 tested"},
+		{"[comparison, arithmetic]", "9 cached, 0 tested"},
+	} {
+		writeFile(t, filepath.Join(module, "gooze.yaml"), "run:\n  mutagens: "+step.mutagens+"\n")
+
+		if out := run(t, module, env, gooze, args...); !strings.Contains(out, step.want) {
+			t.Errorf("mutagens %s: want %q in:\n%s", step.mutagens, step.want, out)
+		}
+	}
+}
+
+func run(t *testing.T, dir string, env []string, name string, args ...string) string {
 	t.Helper()
 
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(goozeFreeEnv(), env...)
 
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
 	}
+
+	return string(out)
 }
 
 func goozeFreeEnv() []string {

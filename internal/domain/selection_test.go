@@ -57,6 +57,12 @@ func TestSelection_Types(t *testing.T) {
 
 	sel := domain.Selection{Mutagens: []mgen.Type{mgen.Comparison, mgen.Arithmetic}}
 	assert.Equal(t, []mgen.Type{mgen.Comparison, mgen.Arithmetic}, sel.Types())
+
+	project := domain.Selection{Project: []mgen.Type{mgen.Unary}}
+	assert.Equal(t, []mgen.Type{mgen.Unary}, project.Types(), "the project's mutagens, when no --mutagens narrows them")
+
+	project.Mutagens = []mgen.Type{mgen.Comparison}
+	assert.Equal(t, []mgen.Type{mgen.Comparison}, project.Types(), "--mutagens wins")
 }
 
 func TestParseMutagens(t *testing.T) {
@@ -123,6 +129,7 @@ func TestSelection_NarrowedAndDescribe(t *testing.T) {
 
 	assert.True(t, domain.Selection{Run: regexp.MustCompile(`x`)}.Narrowed())
 	assert.True(t, domain.Selection{Mutagens: []mgen.Type{mgen.Unary}}.Narrowed())
+	assert.False(t, domain.Selection{Project: []mgen.Type{mgen.Unary}}.Narrowed(), "the project's mutagens are its full run")
 	assert.True(t, domain.Selection{Diff: diff}.Narrowed())
 }
 

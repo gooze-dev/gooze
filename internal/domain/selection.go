@@ -23,8 +23,11 @@ type Selection struct {
 	// Run, like go test -run, keeps mutations in functions whose name
 	// ("Name", or "Type.Name" for a method) it matches; nil keeps all.
 	Run *regexp.Regexp
-	// Mutagens are the mutagens to run; nil means DefaultMutations.
+	// Mutagens narrow the run to these mutagens; nil means Project.
 	Mutagens []mgen.Type
+	// Project are the mutagens of the project's full run; nil means
+	// DefaultMutations.
+	Project []mgen.Type
 	// Options tune the generated mutations; they don't narrow the run.
 	Options MutationOptions
 }
@@ -86,11 +89,14 @@ func (s Selection) Describe() string {
 
 // Types returns the mutagens to generate.
 func (s Selection) Types() []mgen.Type {
-	if s.Mutagens == nil {
+	switch {
+	case s.Mutagens != nil:
+		return s.Mutagens
+	case s.Project != nil:
+		return s.Project
+	default:
 		return DefaultMutations
 	}
-
-	return s.Mutagens
 }
 
 // InScope reports whether any mutation of source can be selected.
@@ -179,6 +185,10 @@ func (w *workflow) selection(ctx context.Context, args EstimateArgs) (Selection,
 	}
 
 	sel.Mutagens = mutagens
+
+	if sel.Project, err = ParseMutagens(args.ProjectMutagens); err != nil {
+		return Selection{}, err
+	}
 
 	if sel.Diff, err = w.diffScope(ctx, args); err != nil {
 		return Selection{}, err

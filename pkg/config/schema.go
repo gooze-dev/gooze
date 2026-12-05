@@ -125,7 +125,7 @@ func runField() Field {
 		{
 			Name: "mutagens", Kind: KindStringList, Default: []string{},
 			Enum: mgen.Names(),
-			Doc:  "Mutagens to run (" + strings.Join(mgen.Names(), ", ") + "); empty runs the default ones, all but branch, statement and loop.",
+			Doc:  "Mutagens to run (" + strings.Join(mgen.Names(), ", ") + "); empty runs the default ones, all but branch, statement and loop. They are the mutagens of a full run; --mutagens narrows a run to some, whose reports go to run/.",
 		},
 		{
 			Name: "workspace", Kind: KindEnum, Default: "overlay", Enum: []string{"overlay", "deep-copy"},
