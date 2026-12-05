@@ -113,8 +113,9 @@ func TestMutagen_ComparisonSkipsOrderingOfUnorderedTypes(t *testing.T) {
 	}
 
 	// Without types, a == b keeps its ordering mutants (p != nil has only
-	// its == mutant either way).
-	assert.Len(t, streamWithTypes(t, uncompilableSrc, false, mgen.Comparison), 9)
+	// its == mutant either way), and no comparison is known to have only
+	// three outcomes, so none is subsumed.
+	assert.Len(t, streamWithTypes(t, uncompilableSrc, false, mgen.Comparison), 21)
 }
 
 func TestMutagen_ArithmeticSkipsZeroDivisors(t *testing.T) {

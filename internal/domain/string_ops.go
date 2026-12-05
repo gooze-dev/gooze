@@ -14,10 +14,11 @@ import (
 )
 
 // stringExprs returns the spans of the string expressions of source when a
-// mutagen in types can put an operator on a string that doesn't build, and
-// the mutagen has type information; otherwise nil.
+// mutagen in types can put an operator on a string that doesn't build, or
+// compares them (see orderedOperands), and the mutagen has type information;
+// otherwise nil.
 func (mg *mutagen) stringExprs(ctx context.Context, source rpt.Source, types []mgen.Type) map[Span]bool {
-	if mg.types == nil || (!slices.Contains(types, mgen.Arithmetic) && !slices.Contains(types, mgen.Assignment)) {
+	if mg.types == nil || (!slices.Contains(types, mgen.Arithmetic) && !slices.Contains(types, mgen.Assignment) && !slices.Contains(types, mgen.Comparison)) {
 		return nil
 	}
 
@@ -25,10 +26,11 @@ func (mg *mutagen) stringExprs(ctx context.Context, source rpt.Source, types []m
 }
 
 // integerExprs returns the spans of the integer expressions of source when a
-// mutagen in types can make a divisor zero (see buildChecks) and the mutagen
-// has type information; otherwise nil.
+// mutagen in types can make a divisor zero (see buildChecks), or compares
+// them (see orderedOperands), and the mutagen has type information;
+// otherwise nil.
 func (mg *mutagen) integerExprs(ctx context.Context, source rpt.Source, types []mgen.Type) map[Span]bool {
-	if mg.types == nil || (!slices.Contains(types, mgen.Numbers) && !slices.Contains(types, mgen.Arithmetic)) {
+	if mg.types == nil || (!slices.Contains(types, mgen.Numbers) && !slices.Contains(types, mgen.Arithmetic) && !slices.Contains(types, mgen.Comparison)) {
 		return nil
 	}
 
