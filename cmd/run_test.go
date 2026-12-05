@@ -1162,3 +1162,29 @@ func TestRunCmd_EstimateRejectsBadTestFlags(t *testing.T) {
 	require.EqualError(t, err, "run.test_flags: gooze sets -json itself or can't run with it")
 	assert.Equal(t, m.ExitUsage, exitCode(context.Background(), err, false))
 }
+
+func TestRunCmd_ComparisonSubsumption(t *testing.T) {
+	for name, tc := range map[string]struct {
+		subsumption any
+		all         bool
+	}{
+		"default": {nil, false},
+		"off":     {false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.subsumption != nil {
+				require.NoError(t, viper.MergeConfigMap(map[string]any{"mutagen": map[string]any{"comparison": map[string]any{"subsumption": tc.subsumption}}}))
+				t.Cleanup(func() {
+					_ = viper.MergeConfigMap(map[string]any{"mutagen": map[string]any{"comparison": map[string]any{"subsumption": true}}})
+				})
+			}
+
+			mockWorkflow := domainmocks.NewMockWorkflow(t)
+			mockWorkflow.On("Test", mock.Anything, mock.MatchedBy(func(args domain.TestArgs) bool {
+				return args.AllReplacements == tc.all
+			})).Return(nil)
+
+			require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "./..."))
+		})
+	}
+}
