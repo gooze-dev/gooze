@@ -99,6 +99,12 @@ func (s Selection) Types() []mgen.Type {
 	}
 }
 
+// exactTypes reports whether the stored results of a run should hold only its
+// mutagens: those the project configures, when no --mutagens narrows them.
+func (s Selection) exactTypes() bool {
+	return s.Mutagens == nil && s.Project != nil
+}
+
 // InScope reports whether any mutation of source can be selected.
 func (s Selection) InScope(source rpt.Source) bool {
 	return s.Diff.InScope(source)
