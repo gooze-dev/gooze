@@ -33,21 +33,6 @@ func TestNewDirReader_ReadsFixture(t *testing.T) {
 	assert.Equal(t, 6, index.TotalMutations)
 }
 
-func TestMockReader_FakesReader(t *testing.T) {
-	mock := NewMockReader(t)
-	mock.EXPECT().ReadIndex("reports").Return(Index{TotalMutations: 3}, nil)
-	mock.EXPECT().ReadDir("broken").Return(nil, errors.New("boom"))
-
-	var reader Reader = mock
-
-	index, err := reader.ReadIndex("reports")
-	require.NoError(t, err)
-	assert.Equal(t, 3, index.TotalMutations)
-
-	_, err = reader.ReadDir("broken")
-	require.EqualError(t, err, "boom")
-}
-
 func TestReportFormat_RoundTripsFixtureByteForByte(t *testing.T) {
 	visited := 0
 

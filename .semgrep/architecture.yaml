@@ -5,7 +5,7 @@
 #   cmd -> internal/controller -> internal/domain -> internal/model -> pkg
 #   internal/adapter implements ports for domain and is wired in cmd.
 #   pkg/... is public API shared with other modules: it imports only the
-#   standard library and gopkg.in/yaml.v3 (generated mock_*.go files aside).
+#   standard library and gopkg.in/yaml.v3 (generated mocks aside, which live in mocks packages).
 #
 # Validate with:  semgrep --validate --config .semgrep/
 rules:
@@ -131,7 +131,6 @@ rules:
     - /pkg/
     exclude:
     - '*_test.go'
-    - mock_*.go
   patterns:
   - pattern-either:
     - pattern: import "$PKG"
@@ -155,7 +154,6 @@ rules:
     - /pkg/
     exclude:
     - '*_test.go'
-    - mock_*.go
   patterns:
   - pattern-either:
     - pattern: import "$PKG"

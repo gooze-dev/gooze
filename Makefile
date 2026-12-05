@@ -88,7 +88,7 @@ fmt:
 clean-mocks:
 	@echo "Cleaning mocks..."
 	@rm -rf internal/*/mocks
-	@rm -f pkg/mock_*.go pkg/*/mock_*.go
+	@rm -rf pkg/mocks pkg/*/mocks
 
 mocks: clean-mocks
 	@echo "Generating mocks..."
