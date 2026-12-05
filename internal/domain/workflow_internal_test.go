@@ -320,7 +320,7 @@ func TestRunMutation_TimeoutDerivedFromThePackagesBaseline(t *testing.T) {
 			checks := newTestChecks(baselinePolicy{runs: 1, timeoutFactor: tc.factor}, TestSelectionPackage, WorkspaceOverlay)
 
 			started := time.Now()
-			outcome := w.runMutation(context.Background(), ws, checks, mutation, 0, mutantLimits{timeout: time.Hour})
+			outcome := w.runMutation(context.Background(), ws, checks, mutation, 0, mutantLimits{timeout: time.Hour}, nil)
 			require.NoError(t, outcome.err)
 
 			assert.WithinDuration(t, started.Add(tc.want), ws.deadline, 5*time.Second)
