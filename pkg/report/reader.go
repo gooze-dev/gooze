@@ -12,7 +12,7 @@ import (
 )
 
 // Reader reads a reports directory. DirReader reads it from the local file
-// system; MockReader fakes it in tests.
+// system; mocks.MockReader (pkg/report/mocks) fakes it in tests.
 type Reader interface {
 	// ReadDir returns every report in dir, in file name order.
 	ReadDir(dir string) ([]Report, error)

@@ -161,7 +161,7 @@ type MockReader_WalkDir_Call struct {
 
 // WalkDir is a helper method to define mock.On call
 //   - dir string
-//   - fn func(string , Report) error
+//   - fn func(string , report.Report) error
 func (_e *MockReader_Expecter) WalkDir(dir interface{}, fn interface{}) *MockReader_WalkDir_Call {
 	return &MockReader_WalkDir_Call{Call: _e.mock.On("WalkDir", dir, fn)}
 }
