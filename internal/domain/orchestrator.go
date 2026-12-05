@@ -138,20 +138,26 @@ func (ws *workspace) Run(ctx context.Context, mutation m.Mutation) (m.Result, er
 // CheckTests runs the tests of mutation's package in the workspace's copy of
 // the project, without the mutation.
 func (ws *workspace) CheckTests(ctx context.Context, mutation m.Mutation) error {
-	if err := validateMutation(mutation); err != nil {
-		return err
-	}
-
-	if err := ws.ensurePrepared(ctx, m.Path(mutation.Source.Origin.FullPath)); err != nil {
-		return err
-	}
-
-	tmpTestPath, err := ws.tmpPath(ctx, m.Path(mutation.Source.Test.FullPath))
+	tmpTestPath, err := ws.copiedTestPath(ctx, mutation)
 	if err != nil {
 		return err
 	}
 
 	return runUnmutatedTests(ctx, ws.testAdapter, ws.tmpDir, tmpTestPath, mutation)
+}
+
+// copiedTestPath prepares the workspace's copy of the project for mutation
+// and returns the path of its test file in the copy.
+func (ws *workspace) copiedTestPath(ctx context.Context, mutation m.Mutation) (m.Path, error) {
+	if err := validateMutation(mutation); err != nil {
+		return "", err
+	}
+
+	if err := ws.ensurePrepared(ctx, m.Path(mutation.Source.Origin.FullPath)); err != nil {
+		return "", err
+	}
+
+	return ws.tmpPath(ctx, m.Path(mutation.Source.Test.FullPath))
 }
 
 // Close removes the workspace's temporary copy, if any.

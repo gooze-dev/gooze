@@ -104,6 +104,8 @@ type TestArgs struct {
 	BaselineRuns int
 	// Flaky is what a run does with tests that fail in some baseline runs.
 	Flaky FlakyPolicy
+	// TestSelection is which tests run against a mutant.
+	TestSelection TestSelection
 }
 
 // ViewArgs contains the arguments for viewing mutation test reports.
@@ -416,7 +418,7 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 		runCtx = ctx
 	}
 
-	checks := newTestChecks(args.baselinePolicy())
+	checks := newTestChecks(args.baselinePolicy(), args.TestSelection, args.Workspace)
 	testing := time.Now()
 	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch, checks)
 
@@ -1743,6 +1745,13 @@ func (w *workflow) runMutation(
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, err: err}
+	}
+
+	ctx, covered := checks.selectTests(ctx, ws, mutation)
+	if !covered {
+		mutation.MutatedCode = nil
+
+		return mutationOutcome{mutation: mutation, result: resultForStatus(mutation, rpt.NotCovered)}
 	}
 
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)

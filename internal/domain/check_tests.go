@@ -74,6 +74,18 @@ type testChecks struct {
 	policy baselinePolicy
 	// flaky are the packages whose flaky tests the run skips.
 	flaky []FlakyTests
+	// covering runs only the tests that cover a mutant's line, mapped once
+	// per package in coverage.
+	covering bool
+	coverage map[string]*packageCoverage
+	// trustUncovered reports a mutant no mapped test runs as not covered; a
+	// deep-copy workspace's tests may run it in a binary they build.
+	trustUncovered bool
+}
+
+type packageCoverage struct {
+	once     sync.Once
+	coverage *TestCoverage
 }
 
 type testCheck struct {
@@ -81,8 +93,11 @@ type testCheck struct {
 	err  error
 }
 
-func newTestChecks(policy baselinePolicy) *testChecks {
-	return &testChecks{pkgs: map[string]*testCheck{}, policy: policy}
+func newTestChecks(policy baselinePolicy, selection TestSelection, workspace WorkspaceMode) *testChecks {
+	return &testChecks{
+		pkgs: map[string]*testCheck{}, policy: policy, coverage: map[string]*packageCoverage{},
+		covering: selection == TestSelectionCovering, trustUncovered: workspace != WorkspaceDeepCopy,
+	}
 }
 
 // skipFlaky records flaky as skipped.

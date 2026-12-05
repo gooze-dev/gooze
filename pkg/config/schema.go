@@ -114,7 +114,7 @@ var failFastPolicies = []string{offValue, "gate", fileValue, "first"}
 var diffTestsPolicies = []string{fileValue, "unchanged", offValue}
 
 func runField() Field {
-	return Field{Name: "run", Kind: KindObject, Doc: "Mutation run settings.", Children: []Field{
+	return Field{Name: "run", Kind: KindObject, Doc: "Mutation run settings.", Children: append([]Field{
 		{Name: "parallel", Kind: KindInt, Default: 1, Min: new(1), Doc: "Number of concurrent mutation workers."},
 		{Name: "mutation_timeout", Kind: KindInt, Default: 120, Min: new(1), Doc: "Per-mutation timeout in seconds."},
 		{Name: "mutation_memory", Kind: KindInt, Default: 0, Init: 1024, Min: new(0), Doc: "Memory limit of a mutation's tests in MiB, all their processes together; above it they are killed and the mutation is reported as a timeout. 0 sets no limit of its own, but the tests of each mutant still stop at half of the memory of the machine or its container, which only a runaway mutant reaches. Linux only."},
@@ -151,6 +151,12 @@ func runField() Field {
 			Name: "go_cache_prewarm", Kind: KindBool, Default: false,
 			Doc: "Build each package's tests once in GOCACHE before its mutants, so their dependencies are cached there. Only with go_cache: isolated.",
 		},
+	}, testRunFields()...)}
+}
+
+// testRunFields are the run settings of how a mutant's tests run.
+func testRunFields() []Field {
+	return []Field{
 		{
 			Name: "baseline_runs", Kind: KindInt, Default: 1, Min: new(1),
 			Doc: "How many times each package's tests run without any mutation before its mutants; a test that fails in some runs and passes in others is flaky (see run.flaky).",
@@ -160,10 +166,14 @@ func runField() Field {
 			Doc: "What a run does with flaky tests: fail leaves the package's mutants untested and names the tests; skip tests them without the flaky tests, so more may survive, and lists them after the score; their results are cached like any other.",
 		},
 		{
+			Name: "test_selection", Kind: KindEnum, Default: "package", Enum: []string{"package", "covering"},
+			Doc: "Which tests run against a mutant: package runs every test of its package; covering runs only those that cover its line, mapped once per package by running each test with a coverage profile, and a line no test covers makes the mutant not covered. It assumes no test depends on what another one leaves behind.",
+		},
+		{
 			Name: "test_flags", Kind: KindStringList, Default: []string{},
 			Doc: "Extra go test flags for the tests of every mutant, e.g. -short, -race, -tags=integration or -skip=TestSlow; values after =. Not -json, -count, -vet, -overlay, -c or -o, which gooze sets itself.",
 		},
-	}}
+	}
 }
 
 // thresholdField holds the quality gates. A command that fails one exits with

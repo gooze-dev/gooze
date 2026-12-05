@@ -428,7 +428,9 @@ func (w *mutationWalk) visit(n ast.Node, rule string) bool {
 			mutation.Equivalent = &m.Equivalent{Rule: rule}
 		}
 
-		mutation.Line = lineForOffset(w.content, firstDifference(w.content, mutation.MutatedCode))
+		offset := firstDifference(w.content, mutation.MutatedCode)
+		mutation.Line = lineForOffset(w.content, offset)
+		mutation.Column = columnForOffset(w.content, offset)
 		mutation.Funcs = w.funcs.at(mutation.Line)
 		mutation.DiffCode = w.differ.Diff(w.content, mutation.MutatedCode)
 
@@ -490,6 +492,16 @@ func lineForOffset(content []byte, offset int) int {
 	}
 
 	return 1 + bytes.Count(content[:offset], []byte{'\n'})
+}
+
+// columnForOffset returns the 1-based byte column of offset in content, or 0
+// for no offset (-1).
+func columnForOffset(content []byte, offset int) int {
+	if offset < 0 || offset > len(content) {
+		return 0
+	}
+
+	return offset - bytes.LastIndexByte(content[:offset], '\n')
 }
 
 var mutationGenerators = map[mgen.Type]func(ast.Node, *token.FileSet, []byte, rpt.Source) []m.Mutation{

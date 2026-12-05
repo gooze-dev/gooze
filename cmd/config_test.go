@@ -54,6 +54,7 @@ func TestConfigDefaults(t *testing.T) {
 		"run.go_cache_prewarm":           false,
 		"run.baseline_runs":              1,
 		"run.flaky":                      "fail",
+		"run.test_selection":             "package",
 		"run.test_flags":                 []string{},
 		"mutagen.comparison.enum_bounds": false,
 		"mutagen.comparison.subsumption": true,

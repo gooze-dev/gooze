@@ -16,6 +16,9 @@ type Mutation struct {
 	MutatedCode []byte
 	DiffCode    []byte
 	Line        int
+	// Column is the 1-based byte column of the first changed byte on Line,
+	// as coverage profiles count it; 0 when unknown.
+	Column int
 	// Funcs names the function declaration the mutation is in: "Name", plus
 	// "Type.Name" for a method. Nil outside any function.
 	Funcs []string

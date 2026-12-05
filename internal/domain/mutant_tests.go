@@ -22,6 +22,10 @@ type MutantTestRunner interface {
 // runMutantTests runs the tests of a mutant, up to the first failing test
 // when the runner can stop there.
 func runMutantTests(ctx context.Context, testAdapter TestRunnerAdapter, workDir, testFile, overlay string) (string, error) {
+	if runner, ok := testAdapter.(TestSelectingRunner); ok && len(selectedTests(ctx)) > 0 {
+		return runner.RunSelectedTests(ctx, workDir, testFile, overlay, selectedTests(ctx))
+	}
+
 	if runner, ok := testAdapter.(MutantTestRunner); ok {
 		return runner.RunMutantTest(ctx, workDir, testFile, overlay)
 	}
