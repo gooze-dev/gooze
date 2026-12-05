@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -275,4 +276,39 @@ func TestFormatMutationScore_ChangedTestsOnly(t *testing.T) {
 
 	score.Summary = rpt.Summary{Total: 1, Killed: 1}
 	assert.Equal(t, "100.00% (1 killed, 0 survived; changed lines since main)", formatMutationScore(score), "only when nothing was mutated")
+}
+
+func TestFormatRunTiming(t *testing.T) {
+	for name, tc := range map[string]struct {
+		timing domain.RunTiming
+		want   string
+	}{
+		"nothing tested": {domain.RunTiming{Elapsed: 3 * time.Second}, ""},
+		"full": {
+			domain.RunTiming{
+				Elapsed: 179*time.Second + 400*time.Millisecond, Testing: 172 * time.Second,
+				TestTime: 568 * time.Second, Tested: 591, TimeoutTime: 35 * time.Second, Timeouts: 7,
+				SlowestPackage: "./spectator/writer", SlowestPackageTime: 301 * time.Second,
+			},
+			"Time: 2m59s, testing mutants 2m52s: 0.96s of tests per mutant, 35s in 7 timeouts; slowest package ./spectator/writer (5m1s of tests)",
+		},
+		"short, no timeouts": {
+			domain.RunTiming{
+				Elapsed: 2300 * time.Millisecond, Testing: 1900 * time.Millisecond,
+				TestTime: 160 * time.Millisecond, Tested: 4, SlowestPackage: ".", SlowestPackageTime: 160 * time.Millisecond,
+			},
+			"Time: 2.3s, testing mutants 1.9s: 0.04s of tests per mutant; slowest package . (0.16s of tests)",
+		},
+		"one timeout": {
+			domain.RunTiming{
+				Elapsed: 12 * time.Second, Testing: 10 * time.Second, TestTime: 10 * time.Second, Tested: 1,
+				TimeoutTime: 10 * time.Second, Timeouts: 1, SlowestPackage: ".", SlowestPackageTime: 10 * time.Second,
+			},
+			"Time: 12s, testing mutants 10s: 10s of tests per mutant, 10s in 1 timeout; slowest package . (10s of tests)",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, formatRunTiming(tc.timing))
+		})
+	}
 }

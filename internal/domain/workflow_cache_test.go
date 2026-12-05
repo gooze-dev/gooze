@@ -140,7 +140,7 @@ func TestWorkflow_Test_FullyCachedRunScoresStoredResultsInScope(t *testing.T) {
 	require.NoError(t, wf.Test(context.Background(), cachedTestArgs(fx.reports)))
 
 	// b.go is outside the scanned scope, so its survivor does not count.
-	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}, Cached: 3, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}}}}, score)
+	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}, Cached: 3, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}}}}, withoutTiming(score))
 }
 
 func TestWorkflow_Test_IncrementalRunScoresCachedAndTestedResults(t *testing.T) {
@@ -156,7 +156,7 @@ func TestWorkflow_Test_IncrementalRunScoresCachedAndTestedResults(t *testing.T) 
 	wf := cachedRunWorkflow(t, []rpt.Source{fx.a, c}, mutations, &score, &estimation)
 	require.NoError(t, wf.Test(context.Background(), cachedTestArgs(fx.reports)))
 
-	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 4, Killed: 2, Survived: 2}, Cached: 3, Tested: 1, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}}, {Path: "c.go", Summary: rpt.Summary{Total: 1, Survived: 1}}}}, score)
+	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 4, Killed: 2, Survived: 2}, Cached: 3, Tested: 1, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}}, {Path: "c.go", Summary: rpt.Summary{Total: 1, Survived: 1}}}}, withoutTiming(score))
 }
 
 func TestWorkflow_Test_RetestsACachedFileANewMutagenMutates(t *testing.T) {
@@ -176,7 +176,7 @@ func TestWorkflow_Test_RetestsACachedFileANewMutagenMutates(t *testing.T) {
 	wf := cachedRunWorkflow(t, []rpt.Source{fx.a}, mutations, &score, &estimation)
 	require.NoError(t, wf.Test(context.Background(), cachedTestArgs(fx.reports)))
 
-	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 2, Survived: 2}, Tested: 2, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 2, Survived: 2}}}}, score)
+	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 2, Survived: 2}, Tested: 2, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 2, Survived: 2}}}}, withoutTiming(score))
 }
 
 // fullyTestedFixture is newCacheFixture with a.go's reports holding results
@@ -243,7 +243,7 @@ func TestWorkflow_Test_UncachedRunScoresTestedResultsOnly(t *testing.T) {
 	args.UseCache = false
 	require.NoError(t, wf.Test(context.Background(), args))
 
-	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 1, Survived: 1}, Tested: 1, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 1, Survived: 1}}}}, score)
+	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 1, Survived: 1}, Tested: 1, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 1, Survived: 1}}}}, withoutTiming(score))
 }
 
 func TestWorkflow_Estimate_ListsCachedFiles(t *testing.T) {
@@ -286,7 +286,7 @@ func TestWorkflow_Test_UnsetShardCountScoresLikeAnUnshardedRun(t *testing.T) {
 	args.TotalShardCount = 0
 	require.NoError(t, wf.Test(context.Background(), args))
 
-	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}, Cached: 3, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}}}}, score)
+	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}, Cached: 3, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}}}}, withoutTiming(score))
 }
 
 func TestWorkflow_Test_CachedRunWithEveryFileChangedHasNoCachedResults(t *testing.T) {
@@ -303,7 +303,7 @@ func TestWorkflow_Test_CachedRunWithEveryFileChangedHasNoCachedResults(t *testin
 	wf := cachedRunWorkflow(t, []rpt.Source{changedA}, mutations, &score, &estimation)
 	require.NoError(t, wf.Test(context.Background(), cachedTestArgs(fx.reports)))
 
-	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 1, Survived: 1}, Tested: 1, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 1, Survived: 1}}}}, score)
+	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 1, Survived: 1}, Tested: 1, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 1, Survived: 1}}}}, withoutTiming(score))
 }
 
 func TestWorkflow_Estimate_WithoutCacheMarksNothingCached(t *testing.T) {
@@ -340,6 +340,37 @@ func TestWorkflow_Test_UnsetShardCountSavesReportsInTheBaseDir(t *testing.T) {
 	args.TotalShardCount = 0
 	require.NoError(t, wf.Test(context.Background(), args))
 
-	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 4, Killed: 2, Survived: 2}, Cached: 3, Tested: 1, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}}, {Path: "c.go", Summary: rpt.Summary{Total: 1, Survived: 1}}}}, score)
+	assert.Equal(t, domain.MutationScore{Summary: rpt.Summary{Total: 4, Killed: 2, Survived: 2}, Cached: 3, Tested: 1, Files: []domain.FileSummary{{Path: "a.go", Summary: rpt.Summary{Total: 3, Killed: 2, Survived: 1}}, {Path: "c.go", Summary: rpt.Summary{Total: 1, Survived: 1}}}}, withoutTiming(score))
 	assert.NoDirExists(t, filepath.Join(fx.reports, domain.ShardDirPrefix+"0"))
+}
+
+// withoutTiming drops the wall-clock timing a run adds to its score, which
+// TestWorkflow_Test_ScoresTheRunsTiming checks.
+func withoutTiming(score domain.MutationScore) domain.MutationScore {
+	score.Timing = domain.RunTiming{}
+
+	return score
+}
+
+func TestWorkflow_Test_ScoresTheRunsTiming(t *testing.T) {
+	fx := newCacheFixture(t)
+
+	var (
+		score      domain.MutationScore
+		estimation domain.Estimation
+	)
+
+	mutations := map[string][]m.Mutation{"a.go": {{ID: "a-1", Source: fx.a, Type: mgen.Arithmetic}}}
+	wf := cachedRunWorkflow(t, []rpt.Source{fx.a}, mutations, &score, &estimation)
+
+	args := cachedTestArgs(fx.reports)
+	args.UseCache = false
+	require.NoError(t, wf.Test(context.Background(), args))
+
+	timing := score.Timing
+	assert.Equal(t, 1, timing.Tested)
+	assert.Equal(t, ".", timing.SlowestPackage)
+	assert.Positive(t, timing.Testing)
+	assert.GreaterOrEqual(t, timing.Elapsed, timing.Testing, "the run holds its test phase")
+	assert.GreaterOrEqual(t, timing.Testing, timing.TestTime, "one worker tests one mutant within the test phase")
 }
