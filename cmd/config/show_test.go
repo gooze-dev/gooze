@@ -54,9 +54,11 @@ func showLines(t *testing.T, yaml string, args ...string) map[string]string {
 }
 
 func TestConfigShow_ListsEveryKey(t *testing.T) {
+	t.Setenv("GOOZE_RUN_PARALLEL", "")
 	lines := showLines(t, "")
 
 	assert.Equal(t, "KEY VALUE SOURCE ENV", lines["KEY"])
+	assert.Equal(t, "run.parallel 0 default GOOZE_RUN_PARALLEL", lines[config.KeyRunParallel])
 	assert.Len(t, lines, len(config.Keys())+1)
 
 	for _, key := range config.Keys() {
