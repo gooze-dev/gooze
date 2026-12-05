@@ -38,7 +38,7 @@ func TestConfigDefaults(t *testing.T) {
 		"no_cache":                       false,
 		"no_update_check":                false,
 		"paths.exclude":                  []string{},
-		"run.parallel":                   1,
+		"run.parallel":                   0,
 		"run.mutation_timeout":           120,
 		"run.mutation_memory":            0,
 		"run.mutation_disk":              0,
@@ -104,7 +104,8 @@ func TestValidateConfig(t *testing.T) {
 		wantErr string
 	}{
 		{key: config.KeyRunParallel, value: 4},
-		{key: config.KeyRunParallel, value: 0, wantErr: "invalid run.parallel: 0 is out of range: must be at least 1"},
+		{key: config.KeyRunParallel, value: 0},
+		{key: config.KeyRunParallel, value: -1, wantErr: "invalid run.parallel: -1 is out of range: must be at least 0"},
 		{key: config.KeyRunMutationTimeout, value: 0, wantErr: "invalid run.mutation_timeout: 0 is out of range: must be at least 1"},
 		{key: config.KeyThresholdTotal, value: 87.5},
 		{key: config.KeyThresholdTotal, value: 100},

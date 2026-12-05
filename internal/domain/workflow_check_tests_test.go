@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,7 +118,7 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 
 	args.Paths = []m.Path{"./..."}
 	args.Reports = "reports"
-	args.Threads = 1
+	args.Threads = max(args.Threads, 1)
 	args.TotalShardCount = 1
 
 	err := wf.Test(ctx, args)
@@ -127,6 +128,61 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 
 func killedResult(mutation m.Mutation) m.Result {
 	return m.Result{mutation.Type: {{MutationID: mutation.ID, Status: rpt.Killed}}}
+}
+
+func TestWorkflow_TestIsolatesOverlayTestsByPackage(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		mode       domain.WorkspaceMode
+		secondDir  string
+		concurrent bool
+		wantErr    error
+	}{
+		{"default overlay in the same package", "", "a", false, nil},
+		{"overlay in the same package", domain.WorkspaceOverlay, "a", false, nil},
+		{"overlay in different packages", domain.WorkspaceOverlay, "b", true, nil},
+		{"deep copy in the same package", domain.WorkspaceDeepCopy, "a", true, nil},
+		{"canceled while waiting for the same package", domain.WorkspaceOverlay, "a", false, context.Canceled},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mutations := []m.Mutation{
+				{ID: "first", Source: checkSource("a", "first"), Type: mgen.Comparison},
+				{ID: "second", Source: checkSource(tt.secondDir, "second"), Type: mgen.Comparison},
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			var started atomic.Int32
+			ws := new(domainmocks.MockWorkspace)
+			ws.EXPECT().Close(mock.Anything).Return()
+			ws.EXPECT().Run(mock.Anything, mock.Anything).
+				RunAndReturn(func(_ context.Context, mutation m.Mutation) (m.Result, error) {
+					if started.Add(1) == 1 {
+						bothStarted := func() bool { return started.Load() == 2 }
+						if tt.concurrent {
+							assert.Eventually(t, bothStarted, 2*time.Second, time.Millisecond)
+						} else {
+							assert.Never(t, bothStarted, 100*time.Millisecond, time.Millisecond)
+						}
+
+						if tt.wantErr != nil {
+							cancel()
+						}
+					}
+
+					return killedResult(mutation), nil
+				})
+
+			err, _, _ := runChecked(t, ctx, ws, mutations, domain.TestArgs{Threads: 2, Workspace: tt.mode})
+			require.ErrorIs(t, err, tt.wantErr)
+			wantRuns := len(mutations)
+			if tt.wantErr != nil {
+				wantRuns--
+			}
+
+			assert.EqualValues(t, wantRuns, started.Load())
+		})
+	}
 }
 
 // A package whose tests fail without any mutation would score every mutant as

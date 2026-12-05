@@ -13,7 +13,7 @@ func TestDefaults(t *testing.T) {
 		KeyNoCache:                     false,
 		KeyNoUpdateCheck:               false,
 		KeyPathsExclude:                []string{},
-		KeyRunParallel:                 1,
+		KeyRunParallel:                 0,
 		KeyRunMutationTimeout:          120,
 		KeyRunMutationMemory:           0,
 		KeyRunMutationDisk:             0,
@@ -67,7 +67,7 @@ func TestLookup_Leaf(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "parallel", field.Name)
 	assert.Equal(t, KindInt, field.Kind)
-	assert.Equal(t, 1, field.Default)
+	assert.Equal(t, 0, field.Default)
 	assert.NotEmpty(t, field.Doc)
 }
 
@@ -169,7 +169,7 @@ func TestSchema_ReturnsCopy(t *testing.T) {
 
 func TestSchema_Bounds(t *testing.T) {
 	want := map[string][2]*int{
-		KeyRunParallel:               {new(1), nil},
+		KeyRunParallel:               {new(0), nil},
 		KeyRunMutationTimeout:        {new(1), nil},
 		KeyRunMutationMemory:         {new(0), nil},
 		KeyRunMutationDisk:           {new(0), nil},

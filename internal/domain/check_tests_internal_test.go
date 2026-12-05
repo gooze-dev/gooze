@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -28,22 +27,6 @@ func TestPackageOf(t *testing.T) {
 	assert.Equal(t, "./internal/max", packageOf("internal/max/max.go"))
 	assert.Equal(t, "./-x", packageOf("-x/y.go"))
 	assert.Equal(t, "/abs", packageOf("/abs/x.go"))
-}
-
-func TestTestChecks_RunOncePerPackage(t *testing.T) {
-	checks := newTestChecks()
-	failure := errors.New("tests fail")
-	calls := 0
-
-	run := func() error {
-		calls++
-		return failure
-	}
-
-	assert.Equal(t, failure, checks.check("/p/a", run))
-	assert.Equal(t, failure, checks.check("/p/a", run))
-	assert.NoError(t, checks.check("/p/b", func() error { return nil }))
-	assert.Equal(t, 1, calls)
 }
 
 func TestUntestedPackages_NoneIsNil(t *testing.T) {

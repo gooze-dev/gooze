@@ -1452,7 +1452,7 @@ func (w *workflow) testReports(
 
 	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, queues, results))
 
-	checks := newTestChecks()
+	checks := &testChecks{pkgs: make(map[string]*testCheck)}
 	for threadID := range effectiveThreads {
 		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, mutationTimeout, workspace, checks, watch, results))
 	}
@@ -1697,20 +1697,10 @@ func (w *workflow) consumeMutations(
 		defer ws.Close(ctx)
 
 		for mutation := range queue {
-			if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
-				continue
-			}
-
-			outcome := w.runMutation(ctx, ws, checks, mutation, threadID, mutationTimeout)
-			// Recorded before the next mutation, so a stop starts no other test.
-			if outcome.result != nil {
-				watch.record(outcome.mutation, outcome.result)
-			}
-
 			// The collector drains results until they are closed, so this
 			// send never blocks for good, and an outcome finished before an
 			// interruption is not lost.
-			results <- outcome
+			results <- w.runMutation(ctx, ws, workspace, checks, mutation, threadID, mutationTimeout, watch)
 		}
 
 		return ctx.Err()
@@ -1723,12 +1713,28 @@ func (w *workflow) consumeMutations(
 func (w *workflow) runMutation(
 	ctx context.Context,
 	ws Workspace,
+	workspace WorkspaceMode,
 	checks *testChecks,
 	mutation m.Mutation,
 	threadID int,
 	mutationTimeout time.Duration,
+	watch *failFastWatch,
 ) mutationOutcome {
-	if err := w.checkTests(ctx, checks, ws, mutation, mutationTimeout); err != nil {
+	var check *testCheck
+	if source := mutation.Source; source.Origin != nil && source.Test != nil {
+		check = checks.forPackage(filepath.Dir(source.Origin.FullPath))
+		if workspace != WorkspaceDeepCopy {
+			// Overlay tests share their package's working directory.
+			check.overlay.Lock()
+			defer check.overlay.Unlock()
+		}
+	}
+
+	if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
+		return mutationOutcome{dropped: true}
+	}
+
+	if err := w.checkTests(ctx, check, ws, mutation, mutationTimeout); err != nil {
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, err: err}
@@ -1744,6 +1750,11 @@ func (w *workflow) runMutation(
 
 	if ctx.Err() != nil {
 		return mutationOutcome{mutation: mutation, dropped: true}
+	}
+
+	// Record fail-fast before another worker can start this package's tests.
+	if result != nil {
+		watch.record(mutation, result)
 	}
 
 	return mutationOutcome{mutation: mutation, result: result, err: err, ran: true, elapsed: elapsed}

@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -109,7 +111,7 @@ func runTestArgs(estimateArgs domain.EstimateArgs, shardIndex, totalShards int, 
 	return domain.TestArgs{
 		EstimateArgs:       estimateArgs,
 		Reports:            estimateArgs.Reports,
-		Threads:            configInt(config.KeyRunParallel),
+		Threads:            cmp.Or(configInt(config.KeyRunParallel), runtime.GOMAXPROCS(0)),
 		ShardIndex:         shardIndex,
 		TotalShardCount:    totalShards,
 		MutationTimeout:    time.Duration(configInt(config.KeyRunMutationTimeout)) * time.Second,
@@ -155,7 +157,7 @@ func configureRunFlags(cmd *cobra.Command) (report.ThresholdFlags, report.Thresh
 	cmd.Flags().Int64Var(&mutationDiskFlag, mutationDiskFlagName, int64(schemaDefault[int](config.KeyRunMutationDisk)), "disk space limit of a mutation's tests in MiB, for their temp files and their build; 0, the default, is no limit")
 	bindFlagToConfig(cmd.Flags().Lookup(mutationDiskFlagName), config.KeyRunMutationDisk)
 
-	cmd.Flags().IntVarP(&runParallelFlag, runParallelFlagName, "p", schemaDefault[int](config.KeyRunParallel), "number of parallel workers for mutation testing")
+	cmd.Flags().IntVarP(&runParallelFlag, runParallelFlagName, "p", schemaDefault[int](config.KeyRunParallel), "number of parallel workers for mutation testing; 0, the default, uses Go's GOMAXPROCS")
 	bindFlagToConfig(cmd.Flags().Lookup(runParallelFlagName), config.KeyRunParallel)
 	cmd.Flags().StringVarP(&runShardFlag, "shard", "s", "", "shard index and total shard count in the format INDEX/TOTAL (e.g., 0/3)")
 	cmd.Flags().BoolVar(&runEstimateFlag, "estimate", false, "list source files and applicable mutation counts without running tests")

@@ -70,7 +70,7 @@ func TestDefaultFile_Layout(t *testing.T) {
 	assert.Contains(t, lines, "no_cache: false               # Disable incremental caching and force a full re-run.")
 	assert.Contains(t, lines, "")
 	assert.Contains(t, lines, "run:                          # Mutation run settings.")
-	assert.Contains(t, lines, "  parallel: 1                 # Number of concurrent mutation workers.")
+	assert.Contains(t, lines, "  parallel: 0                 # Number of concurrent mutation workers. 0 uses Go's GOMAXPROCS.")
 	assert.Contains(t, lines, "    total: 0                  # Minimum for the changed lines' score.")
 	assert.Contains(t, lines, "  level: info                 # Log severity: debug, info, warn or error, or a numeric slog level (-4 debug, 0 info, 4 warn, 8 error).")
 
