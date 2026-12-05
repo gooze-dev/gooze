@@ -57,54 +57,68 @@ func (e *FailingTestsError) Error() string {
 	return fmt.Sprintf("tests of %s fail without any mutation", e.Package)
 }
 
-// testChecks runs each package's tests once without any mutation, before
-// the first of its mutants is tested, and shares the outcome between workers.
+// testChecks shares each package's baseline result and overlay test lock
+// between workers.
 type testChecks struct {
-	mu   sync.Mutex
-	pkgs map[string]*testCheck
+	mu        sync.Mutex
+	pkgs      map[string]*testCheck
+	workspace WorkspaceMode
 }
 
 type testCheck struct {
-	once sync.Once
-	err  error
+	once    sync.Once
+	err     error
+	overlay chan struct{}
 }
 
-func newTestChecks() *testChecks {
-	return &testChecks{pkgs: map[string]*testCheck{}}
+func newTestChecks(workspace WorkspaceMode) *testChecks {
+	return &testChecks{pkgs: map[string]*testCheck{}, workspace: workspace}
 }
 
-// check returns the error of run for the package in dir, calling run only for
-// the first mutant of it; the others wait for that call.
-func (c *testChecks) check(dir string, run func() error) error {
+func (c *testChecks) forMutation(mutation m.Mutation) *testCheck {
+	if mutation.Source.Origin == nil || mutation.Source.Test == nil {
+		return nil
+	}
+
+	return c.forPackage(filepath.Dir(mutation.Source.Origin.FullPath))
+}
+
+func (c *testChecks) forPackage(dir string) *testCheck {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 
 	entry, ok := c.pkgs[dir]
 	if !ok {
 		entry = &testCheck{}
+		if c.workspace != WorkspaceDeepCopy {
+			entry.overlay = make(chan struct{}, 1)
+		}
+
 		c.pkgs[dir] = entry
 	}
 
-	c.mu.Unlock()
+	return entry
+}
 
-	entry.once.Do(func() { entry.err = run() })
+// check runs the baseline once; the other workers share its result.
+func (c *testCheck) check(run func() error) error {
+	c.once.Do(func() { c.err = run() })
 
-	return entry.err
+	return c.err
 }
 
 // checkTests checks that the tests of mutation's package pass without any
 // mutation, under the same timeout as a mutant. A check cut short by the run
 // ending passes, so the mutant reports the cancellation as before.
-func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Workspace, mutation m.Mutation, timeout time.Duration) error {
+func (w *workflow) checkTests(ctx context.Context, check *testCheck, ws Workspace, mutation m.Mutation, timeout time.Duration) error {
 	checker, ok := ws.(TestChecker)
-	if !ok || mutation.Source.Test == nil || mutation.Source.Origin == nil {
+	if !ok || check == nil {
 		return nil
 	}
 
-	dir := filepath.Dir(mutation.Source.Origin.FullPath)
-
-	return checks.check(dir, func() error {
+	return check.check(func() error {
 		progress := BaselineCheck{
-			Directory: dir,
+			Directory: filepath.Dir(mutation.Source.Origin.FullPath),
 			Package:   packageOf(mutation.Source.Origin.ShortPath),
 			Started:   time.Now(),
 			Timeout:   timeout,

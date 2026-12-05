@@ -31,7 +31,7 @@ func TestPackageOf(t *testing.T) {
 }
 
 func TestTestChecks_RunOncePerPackage(t *testing.T) {
-	checks := newTestChecks()
+	checks := newTestChecks(WorkspaceOverlay)
 	failure := errors.New("tests fail")
 	calls := 0
 
@@ -40,9 +40,9 @@ func TestTestChecks_RunOncePerPackage(t *testing.T) {
 		return failure
 	}
 
-	assert.Equal(t, failure, checks.check("/p/a", run))
-	assert.Equal(t, failure, checks.check("/p/a", run))
-	assert.NoError(t, checks.check("/p/b", func() error { return nil }))
+	assert.Equal(t, failure, checks.forPackage("/p/a").check(run))
+	assert.Equal(t, failure, checks.forPackage("/p/a").check(run))
+	assert.NoError(t, checks.forPackage("/p/b").check(func() error { return nil }))
 	assert.Equal(t, 1, calls)
 }
 

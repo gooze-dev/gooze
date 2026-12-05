@@ -3,6 +3,7 @@ package domain_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -117,7 +118,9 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 
 	args.Paths = []m.Path{"./..."}
 	args.Reports = "reports"
-	args.Threads = 1
+	if args.Threads == 0 {
+		args.Threads = 1
+	}
 	args.TotalShardCount = 1
 
 	err := wf.Test(ctx, args)
@@ -127,6 +130,54 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 
 func killedResult(mutation m.Mutation) m.Result {
 	return m.Result{mutation.Type: {{MutationID: mutation.ID, Status: rpt.Killed}}}
+}
+
+func TestWorkflow_TestIsolatesOverlayTestsByPackage(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		mode        domain.WorkspaceMode
+		secondDir   string
+		wantRunning int
+	}{
+		{"default overlay in the same package", "", "a", 1},
+		{"overlay in the same package", domain.WorkspaceOverlay, "a", 1},
+		{"overlay in different packages", domain.WorkspaceOverlay, "b", 2},
+		{"deep copy in the same package", domain.WorkspaceDeepCopy, "a", 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mutations := []m.Mutation{
+					{ID: "first", Source: checkSource("a", "first"), Type: mgen.Comparison},
+					{ID: "second", Source: checkSource(tt.secondDir, "second"), Type: mgen.Comparison},
+				}
+				started := make(chan struct{}, len(mutations))
+				release := make(chan struct{})
+				ws := new(domainmocks.MockWorkspace)
+				ws.EXPECT().Close(mock.Anything).Return()
+				ws.EXPECT().Run(mock.Anything, mock.Anything).
+					RunAndReturn(func(_ context.Context, mutation m.Mutation) (m.Result, error) {
+						started <- struct{}{}
+						<-release
+
+						return killedResult(mutation), nil
+					}).Times(len(mutations))
+
+				done := make(chan error, 1)
+				go func() {
+					err, _, _ := runChecked(t, context.Background(), ws, mutations, domain.TestArgs{
+						Threads: 2, Workspace: tt.mode,
+					})
+					done <- err
+				}()
+
+				synctest.Wait()
+				assert.Len(t, started, tt.wantRunning)
+				close(release)
+				require.NoError(t, <-done)
+				ws.AssertExpectations(t)
+			})
+		})
+	}
 }
 
 // A package whose tests fail without any mutation would score every mutant as

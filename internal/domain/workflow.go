@@ -1452,7 +1452,7 @@ func (w *workflow) testReports(
 
 	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, queues, results))
 
-	checks := newTestChecks()
+	checks := newTestChecks(workspace)
 	for threadID := range effectiveThreads {
 		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, mutationTimeout, workspace, checks, watch, results))
 	}
@@ -1697,20 +1697,10 @@ func (w *workflow) consumeMutations(
 		defer ws.Close(ctx)
 
 		for mutation := range queue {
-			if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
-				continue
-			}
-
-			outcome := w.runMutation(ctx, ws, checks, mutation, threadID, mutationTimeout)
-			// Recorded before the next mutation, so a stop starts no other test.
-			if outcome.result != nil {
-				watch.record(outcome.mutation, outcome.result)
-			}
-
 			// The collector drains results until they are closed, so this
 			// send never blocks for good, and an outcome finished before an
 			// interruption is not lost.
-			results <- outcome
+			results <- w.runMutation(ctx, ws, checks, mutation, threadID, mutationTimeout, watch)
 		}
 
 		return ctx.Err()
@@ -1727,8 +1717,24 @@ func (w *workflow) runMutation(
 	mutation m.Mutation,
 	threadID int,
 	mutationTimeout time.Duration,
+	watch *failFastWatch,
 ) mutationOutcome {
-	if err := w.checkTests(ctx, checks, ws, mutation, mutationTimeout); err != nil {
+	check := checks.forMutation(mutation)
+	if check != nil && check.overlay != nil {
+		// Overlay tests share their package's working directory.
+		select {
+		case check.overlay <- struct{}{}:
+			defer func() { <-check.overlay }()
+		case <-ctx.Done():
+			return mutationOutcome{dropped: true}
+		}
+	}
+
+	if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
+		return mutationOutcome{dropped: true}
+	}
+
+	if err := w.checkTests(ctx, check, ws, mutation, mutationTimeout); err != nil {
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, err: err}
@@ -1744,6 +1750,11 @@ func (w *workflow) runMutation(
 
 	if ctx.Err() != nil {
 		return mutationOutcome{mutation: mutation, dropped: true}
+	}
+
+	// Record fail-fast before another worker can start this package's tests.
+	if result != nil {
+		watch.record(mutation, result)
 	}
 
 	return mutationOutcome{mutation: mutation, result: result, err: err, ran: true, elapsed: elapsed}
