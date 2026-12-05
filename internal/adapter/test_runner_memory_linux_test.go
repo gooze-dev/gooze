@@ -177,6 +177,7 @@ func TestCgroupMemoryLimit(t *testing.T) {
 		"none":         {nil, 0},
 		"v2 limit":     {map[string]string{"memory.max": "7516192768\n"}, 7516192768},
 		"v2 unlimited": {map[string]string{"memory.max": "max\n"}, 0},
+		"decimal":      {map[string]string{"memory.max": "0100\n"}, 100},
 		"v1 limit":     {map[string]string{"memory/memory.limit_in_bytes": "2147483648\n"}, 2147483648},
 		"v1 unlimited": {map[string]string{"memory/memory.limit_in_bytes": "9223372036854771712\n"}, 9223372036854771712},
 		"v2 before v1": {map[string]string{"memory.max": "1024\n", "memory/memory.limit_in_bytes": "2048\n"}, 1024},
