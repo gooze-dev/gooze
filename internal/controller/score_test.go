@@ -318,6 +318,6 @@ func TestFormatRunTiming(t *testing.T) {
 }
 
 func TestRunReportsHint_CacheReset(t *testing.T) {
-	assert.Equal(t, "Stored results used the cache key of another gooze version, so their mutants were tested again.",
+	assert.Equal(t, "Stored results of files in scope used the cache key of another gooze version, so they are tested again.",
 		runReportsHint(domain.MutationScore{CacheReset: true}))
 }

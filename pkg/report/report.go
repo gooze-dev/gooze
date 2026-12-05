@@ -187,17 +187,14 @@ type MutationResult struct {
 // counts Error and Timeout; IgnoredMutations counts Skipped. The Equivalent
 // mutations are apart from TotalMutations.
 type Index struct {
-	TotalMutations      int `yaml:"total_mutations"`
-	KilledMutations     int `yaml:"killed_mutations"`
-	SurvivedMutations   int `yaml:"survived_mutations"`
-	FailedMutations     int `yaml:"failed_mutations"`
-	IgnoredMutations    int `yaml:"ignored_mutations"`
-	NotCoveredMutations int `yaml:"not_covered_mutations"`
-	EquivalentMutations int `yaml:"equivalent_mutations,omitempty"`
-	// StaleReports counts the reports stored with another cache key, whose
-	// sources the next run tests again.
-	StaleReports int           `yaml:"stale_reports,omitempty"`
-	Result       []IndexResult `yaml:"result"`
+	TotalMutations      int           `yaml:"total_mutations"`
+	KilledMutations     int           `yaml:"killed_mutations"`
+	SurvivedMutations   int           `yaml:"survived_mutations"`
+	FailedMutations     int           `yaml:"failed_mutations"`
+	IgnoredMutations    int           `yaml:"ignored_mutations"`
+	NotCoveredMutations int           `yaml:"not_covered_mutations"`
+	EquivalentMutations int           `yaml:"equivalent_mutations,omitempty"`
+	Result              []IndexResult `yaml:"result"`
 }
 
 // IndexResult lists the report files of one source, identified by its hash.

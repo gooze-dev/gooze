@@ -377,7 +377,7 @@ func TestWorkflow_Test_ScoresTheRunsTiming(t *testing.T) {
 
 func TestWorkflow_Test_ResultsOfAnOlderCacheKeyAreTestedAgain(t *testing.T) {
 	fx := newCacheFixture(t)
-	stale := m.Report{Source: fx.a, Result: m.Result{mgen.Arithmetic: {{MutationID: "a-4", Status: rpt.Killed}}}, CacheKey: adapter.CacheKeyVersion - 1}
+	stale := m.Report{Source: fx.a, Result: m.Result{mgen.Arithmetic: {{MutationID: "a-4", Status: rpt.Killed}}}, CacheKey: m.CacheKeyVersion - 1}
 	writeReports(t, fx.reports, stale)
 
 	var (

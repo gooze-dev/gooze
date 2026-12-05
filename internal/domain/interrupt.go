@@ -166,7 +166,7 @@ func interruptedReports(stored pkg.FileSpill[m.Report], changed map[string]rpt.S
 			return nil
 		}
 
-		if !resumable(report.Scope) || !sameHashes(report.Source, source) || !ofTypes(report, types) {
+		if !resumable(report.Scope) || !sameHashes(report.Source, source) || !ofTypes(report, types) || report.StaleKey() {
 			stale[key] = true
 		}
 
