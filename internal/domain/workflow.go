@@ -1369,7 +1369,9 @@ type mutationOutcome struct {
 	mutation m.Mutation
 	result   m.Result
 	err      error
-	// elapsed is how long the mutant's tests took.
+	// ran is set when a worker ran the mutant's tests, elapsed long; the
+	// package's baseline check is not part of it.
+	ran     bool
 	elapsed time.Duration
 	// dropped is set for a mutant the run was interrupted in: its result is
 	// not known.
@@ -1537,7 +1539,10 @@ func (w *workflow) collectResults(
 			continue
 		}
 
-		collected.timing.add(packageOf(outcome.mutation.Source.Key()), outcome.elapsed, timedOut(outcome.result))
+		if outcome.ran {
+			collected.timing.add(packageOf(outcome.mutation.Source.Key()), outcome.elapsed, timedOut(outcome.result))
+		}
+
 		w.progress.DisplayCompletedTestInfo(ctx, outcome.mutation, outcome.result)
 	}
 
@@ -1682,9 +1687,7 @@ func (w *workflow) consumeMutations(
 				continue
 			}
 
-			started := time.Now()
 			outcome := w.runMutation(ctx, ws, checks, mutation, threadID, mutationTimeout)
-			outcome.elapsed = time.Since(started)
 			// Recorded before the next mutation, so a stop starts no other test.
 			if outcome.result != nil {
 				watch.record(outcome.mutation, outcome.result)
@@ -1719,7 +1722,9 @@ func (w *workflow) runMutation(
 
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
 
+	started := time.Now()
 	result, err := runWithin(ctx, ws, mutation, mutationTimeout)
+	elapsed := time.Since(started)
 
 	mutation.MutatedCode = nil
 
@@ -1727,7 +1732,7 @@ func (w *workflow) runMutation(
 		return mutationOutcome{mutation: mutation, dropped: true}
 	}
 
-	return mutationOutcome{mutation: mutation, result: result, err: err}
+	return mutationOutcome{mutation: mutation, result: result, err: err, ran: true, elapsed: elapsed}
 }
 
 // runWithin runs mutation in ws, within timeout when it is positive.
