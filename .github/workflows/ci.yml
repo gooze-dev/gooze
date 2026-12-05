@@ -22,6 +22,16 @@ jobs:
     - name: Test
       run: go test -race ./...
 
+  test-windows:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+    - name: Test process handling
+      run: go test -run '^(TestKillGroup|TestSetProcessGroup|TestProcessTreeHelper)' ./internal/adapter/
+
   lint:
     runs-on: ubuntu-latest
     container: golang:1.27
