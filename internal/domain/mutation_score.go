@@ -31,6 +31,8 @@ type MutationScore struct {
 	// CacheReset is set when the stored results used another cache key, so
 	// the run tested every mutant in scope again.
 	CacheReset bool
+	// Flaky are the flaky tests a run skipped (run.flaky: skip).
+	Flaky []FlakyTests
 	// Timing tells where a run's time went; zero for reports directories.
 	Timing RunTiming
 	// Interrupted is set when the run was stopped before it tested every

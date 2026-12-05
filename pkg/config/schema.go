@@ -152,6 +152,14 @@ func runField() Field {
 			Doc: "Build each package's tests once in GOCACHE before its mutants, so their dependencies are cached there. Only with go_cache: isolated.",
 		},
 		{
+			Name: "baseline_runs", Kind: KindInt, Default: 1, Min: new(1),
+			Doc: "How many times each package's tests run without any mutation before its mutants; a test that fails in some runs and passes in others is flaky (see run.flaky).",
+		},
+		{
+			Name: "flaky", Kind: KindEnum, Default: "fail", Enum: []string{"fail", "skip"},
+			Doc: "What a run does with flaky tests: fail leaves the package's mutants untested and names the tests; skip tests them without the flaky tests, so more may survive, and lists them after the score; their results are cached like any other.",
+		},
+		{
 			Name: "test_flags", Kind: KindStringList, Default: []string{},
 			Doc: "Extra go test flags for the tests of every mutant, e.g. -short, -race, -tags=integration or -skip=TestSlow; values after =. Not -json, -count, -vet, -overlay, -c or -o, which gooze sets itself.",
 		},

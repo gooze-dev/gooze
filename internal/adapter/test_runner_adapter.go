@@ -6,6 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
 	"time"
 
 	"gooze.dev/pkg/gooze/internal/domain"
@@ -17,6 +20,10 @@ type LocalTestRunnerAdapter struct {
 	flags       []string
 	memoryLimit int64
 	diskLimit   int64
+
+	mu sync.Mutex
+	// skips holds the tests to skip, by package as packageArg names it.
+	skips map[string][]string
 }
 
 // NewLocalTestRunnerAdapter constructs a LocalTestRunnerAdapter.
@@ -54,7 +61,55 @@ func (a *LocalTestRunnerAdapter) SetDiskLimit(limit int64) {
 // RunGoTest runs 'go test -vet=off' for the package that contains testFile,
 // with -overlay when overlay is set.
 func (a *LocalTestRunnerAdapter) RunGoTest(ctx context.Context, workDir, testFile, overlay string) (string, error) {
-	return a.runGoTest(ctx, workDir, testFile, overlay, a.flags)
+	return a.runGoTest(ctx, workDir, testFile, overlay, a.skipFlags(workDir, testFile, a.flags))
+}
+
+// SkipTests leaves tests out of the runs of the package pkg (./dir, or . for
+// the working directory).
+func (a *LocalTestRunnerAdapter) SkipTests(pkg string, tests []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.skips == nil {
+		a.skips = map[string][]string{}
+	}
+
+	a.skips[filepath.Clean(pkg)] = tests
+}
+
+// skipFlags returns flags with a -skip of the tests to skip in the package of
+// testFile, combined with the last -skip of flags.
+func (a *LocalTestRunnerAdapter) skipFlags(workDir, testFile string, flags []string) []string {
+	a.mu.Lock()
+	tests := a.skips[filepath.Clean(packageArg(workDir, testFile))]
+	a.mu.Unlock()
+
+	if len(tests) == 0 {
+		return flags
+	}
+
+	quoted := make([]string, len(tests))
+	for i, test := range tests {
+		quoted[i] = regexp.QuoteMeta(test)
+	}
+
+	pattern := "^(" + strings.Join(quoted, "|") + ")$"
+
+	// The project's flags give values after =, so its -skip is -skip=value.
+	var kept []string
+
+	for _, flag := range flags {
+		// Unwrapped: go test splits a -skip on / and | outside parentheses,
+		// so the project's subtest skips keep working.
+		if value, ok := strings.CutPrefix(flag, "-skip="); ok {
+			pattern = value + "|" + pattern
+			continue
+		}
+
+		kept = append(kept, flag)
+	}
+
+	return append(kept, "-skip", pattern)
 }
 
 // runGoTest runs go test with flags after gooze's own, under the adapter's

@@ -39,9 +39,18 @@ type FailingTestsError struct {
 	TimedOut   bool
 	OverMemory bool
 	OverDisk   bool
+	// Flaky is set when the tests failed in FailedRuns of Runs and passed
+	// in the others.
+	Flaky      bool
+	FailedRuns int
+	Runs       int
 }
 
 func (e *FailingTestsError) Error() string {
+	if e.Flaky {
+		return fmt.Sprintf("tests of %s fail in %d of %d runs without any mutation", e.Package, e.FailedRuns, e.Runs)
+	}
+
 	if e.OverMemory {
 		return fmt.Sprintf("tests of %s use more memory than run.mutation_memory allows without any mutation", e.Package)
 	}
@@ -60,8 +69,11 @@ func (e *FailingTestsError) Error() string {
 // testChecks runs each package's tests once without any mutation, before
 // the first of its mutants is tested, and shares the outcome between workers.
 type testChecks struct {
-	mu   sync.Mutex
-	pkgs map[string]*testCheck
+	mu     sync.Mutex
+	pkgs   map[string]*testCheck
+	policy baselinePolicy
+	// flaky are the packages whose flaky tests the run skips.
+	flaky []FlakyTests
 }
 
 type testCheck struct {
@@ -69,8 +81,27 @@ type testCheck struct {
 	err  error
 }
 
-func newTestChecks() *testChecks {
-	return &testChecks{pkgs: map[string]*testCheck{}}
+func newTestChecks(policy baselinePolicy) *testChecks {
+	return &testChecks{pkgs: map[string]*testCheck{}, policy: policy}
+}
+
+// skipFlaky records flaky as skipped.
+func (c *testChecks) skipFlaky(flaky FlakyTests) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.flaky = append(c.flaky, flaky)
+}
+
+// skipped returns the flaky tests the run skips, by package.
+func (c *testChecks) skipped() []FlakyTests {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	flaky := slices.Clone(c.flaky)
+	slices.SortFunc(flaky, func(a, b FlakyTests) int { return strings.Compare(a.Package, b.Package) })
+
+	return flaky
 }
 
 // check returns the error of run for the package in dir, calling run only for
@@ -109,23 +140,13 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 			Started:   time.Now(),
 			Timeout:   timeout,
 		}
-		checkCtx := ctx
-
-		var cancel context.CancelFunc
-		if timeout > 0 {
-			checkCtx, cancel = context.WithTimeout(ctx, timeout)
-			defer cancel()
-		}
 
 		reporter, reportsProgress := w.progress.(BaselineReporter)
 		if reportsProgress {
 			reporter.DisplayBaselineCheck(progress)
 		}
 
-		err := checker.CheckTests(checkCtx, mutation)
-		if ctx.Err() != nil {
-			err = nil
-		}
+		err := w.runBaseline(ctx, checks, checker, mutation, progress.Package, timeout)
 
 		if reportsProgress {
 			progress.Done = true
@@ -140,20 +161,62 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 	})
 }
 
+// runBaseline runs the tests of mutation's package without any mutation as
+// many times as the policy of checks says, each under timeout, and judges
+// them (see baselineVerdict). With run.flaky: skip, flaky tests are skipped
+// for the rest of the run and the package passes. A check cut short by the
+// run ending passes.
+func (w *workflow) runBaseline(ctx context.Context, checks *testChecks, checker TestChecker, mutation m.Mutation, pkg string, timeout time.Duration) error {
+	errs := make([]error, 0, checks.policy.runs)
+
+	for range checks.policy.runs {
+		errs = append(errs, checkWithin(ctx, checker, mutation, timeout))
+		if ctx.Err() != nil {
+			return nil //nolint:nilerr // a check the run ending cut short passes; the mutant reports the cancellation.
+		}
+	}
+
+	flaky, err := baselineVerdict(pkg, errs)
+	if flaky == nil || !checks.policy.skip || w.testCommand == nil || len(flaky.Tests) == 0 {
+		return err
+	}
+
+	w.testCommand.SkipTests(pkg, flaky.Tests)
+	checks.skipFlaky(*flaky)
+
+	return nil
+}
+
+// checkWithin runs checker's check of mutation's package, within timeout
+// when it is positive.
+func checkWithin(ctx context.Context, checker TestChecker, mutation m.Mutation, timeout time.Duration) error {
+	if timeout <= 0 {
+		return checker.CheckTests(ctx, mutation)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	return checker.CheckTests(ctx, mutation)
+}
+
 // adviceOrder lists every advice in the order a run prints them.
-var adviceOrder = []string{adviceMemory, adviceDisk, adviceTimeout, adviceFailing}
+var adviceOrder = []string{adviceMemory, adviceDisk, adviceTimeout, adviceFlaky, adviceFailing}
 
 const (
 	adviceMemory  = "Raise run.mutation_memory, then run gooze again."
 	adviceDisk    = "Raise run.mutation_disk (0 is no limit), then run gooze again."
 	adviceTimeout = "Raise run.mutation_timeout, or speed these tests up, then run gooze again."
 	adviceFailing = "Fix these tests (go test should pass), then run gooze again."
+	adviceFlaky   = "Fix the flaky tests, or set run.flaky to skip to test the mutants without them, then run gooze again."
 )
 
 // advice tells what to change so the package's mutants are tested: the
 // limit the tests outgrew, or the tests themselves.
 func (e *FailingTestsError) advice() string {
 	switch {
+	case e.Flaky:
+		return adviceFlaky
 	case e.OverMemory:
 		return adviceMemory
 	case e.OverDisk:

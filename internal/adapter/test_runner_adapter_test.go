@@ -524,3 +524,16 @@ func TestSpawner(t *testing.T) {
 	require.NoFileExists(t, filepath.Join("/proc", string(pid), "stat"), "the process the test left is neither running nor a zombie")
 	require.NoFileExists(t, survivedFile, "it was killed, not waited for")
 }
+
+func TestLocalTestRunnerAdapter_SkipFlags(t *testing.T) {
+	a := NewLocalTestRunnerAdapter()
+	a.SkipTests("./p", []string{"TestA", "TestB.x"})
+
+	assert.Equal(t, []string{"-short", "-skip", `^(TestA|TestB\.x)$`}, a.skipFlags("/w", "/w/p/p_test.go", []string{"-short"}))
+	assert.Equal(t, []string{"-short"}, a.skipFlags("/w", "/w/q/q_test.go", []string{"-short"}), "another package")
+	assert.Equal(t, []string{"-short", "-run=X", "-skip", `TestSlow|^(TestA|TestB\.x)$`}, a.skipFlags("/w", "/w/p/p_test.go", []string{"-short", "-skip=TestSlow", "-run=X"}), "the project's -skip still holds")
+	assert.Equal(t, []string{"-skip", `TestA/sub|^(TestA|TestB\.x)$`}, a.skipFlags("/w", "/w/p/p_test.go", []string{"-skip=TestA/sub"}), "its subtest skips too")
+
+	a.SkipTests(".", []string{"TestRoot"})
+	assert.Equal(t, []string{"-skip", `^(TestRoot)$`}, a.skipFlags("/w", "/w/p_test.go", nil), "the module's root package")
+}

@@ -48,6 +48,11 @@ func checkSource(dir, name string) rpt.Source {
 type baselineReporter struct {
 	*domainmocks.MockReporter
 	checks []domain.BaselineCheck
+	score  domain.MutationScore
+}
+
+func (r *baselineReporter) DisplayMutationScore(_ context.Context, score domain.MutationScore) {
+	r.score = score
 }
 
 func (r *baselineReporter) DisplayBaselineCheck(check domain.BaselineCheck) {
@@ -56,7 +61,14 @@ func (r *baselineReporter) DisplayBaselineCheck(check domain.BaselineCheck) {
 
 // runChecked runs a workflow over mutations with ws as every worker's
 // workspace and returns its error, saved report paths and baseline events.
-func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutations []m.Mutation, args domain.TestArgs) (error, []string, []domain.BaselineCheck) {
+func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutations []m.Mutation, args domain.TestArgs, opts ...domain.WorkflowOption) (error, []string, []domain.BaselineCheck) {
+	err, saved, reporter := runCheckedScored(t, ctx, ws, mutations, args, opts...)
+
+	return err, saved, reporter.checks
+}
+
+// runCheckedScored is runChecked that returns the reporter, with the score.
+func runCheckedScored(t *testing.T, ctx context.Context, ws domain.Workspace, mutations []m.Mutation, args domain.TestArgs, opts ...domain.WorkflowOption) (error, []string, *baselineReporter) {
 	t.Helper()
 
 	mockFSAdapter := domainmocks.NewMockSourceFSAdapter(t)
@@ -80,7 +92,6 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 	mockReporter.EXPECT().DisplayUpcomingTestsInfo(ctx, mock.Anything).Return()
 	mockReporter.EXPECT().DisplayStartingTestInfo(ctx, mock.Anything, mock.Anything).Return().Maybe()
 	mockReporter.EXPECT().DisplayCompletedTestInfo(ctx, mock.Anything, mock.Anything).Return().Maybe()
-	mockReporter.EXPECT().DisplayMutationScore(mock.Anything, mock.Anything).Return().Maybe()
 	mockFSAdapter.EXPECT().Stream(ctx, mock.Anything).Return(streamSources(sources))
 	mockMutagen.EXPECT().
 		StreamMutations(ctx, mock.Anything, mock.Anything, typeArgs(domain.DefaultMutations)...).
@@ -113,7 +124,7 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 	mockReportStore.EXPECT().SavePartial(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	reporter := &baselineReporter{MockReporter: mockReporter}
-	wf := domain.NewWorkflow(mockFSAdapter, mockReportStore, reporter, mockOrchestrator, mockMutagen)
+	wf := domain.NewWorkflow(mockFSAdapter, mockReportStore, reporter, mockOrchestrator, mockMutagen, opts...)
 
 	args.Paths = []m.Path{"./..."}
 	args.Reports = "reports"
@@ -122,7 +133,7 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 
 	err := wf.Test(ctx, args)
 
-	return err, saved, reporter.checks
+	return err, saved, reporter
 }
 
 func killedResult(mutation m.Mutation) m.Result {
@@ -287,4 +298,98 @@ func TestWorkflow_Test_FailingTestsOutrankAThreshold(t *testing.T) {
 	var coded *m.CodedError
 	require.ErrorAs(t, err, &coded)
 	assert.Equal(t, m.ExitTestsFail, coded.Code)
+}
+
+// skipRecorder is a domain.TestCommand that records the tests it is told to
+// skip.
+type skipRecorder struct{ skipped map[string][]string }
+
+func (r *skipRecorder) SetTestFlags([]string) {}
+func (r *skipRecorder) SetMemoryLimit(int64)  {}
+func (r *skipRecorder) SetDiskLimit(int64)    {}
+func (r *skipRecorder) SkipTests(pkg string, tests []string) {
+	r.skipped[pkg] = tests
+}
+
+func TestWorkflow_Test_FlakyBaseline(t *testing.T) {
+	ctx := context.Background()
+	mutation := m.Mutation{ID: "f-1", Source: checkSource("flaky", "max"), Type: mgen.Comparison}
+	flaky := &domain.FailingTestsError{Package: "./flaky", Output: "--- FAIL: TestNet (0.00s)\nFAIL\n"}
+
+	t.Run("fail", func(t *testing.T) {
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Once()
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(flaky).Once()
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Once()
+
+		err, saved, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{BaselineRuns: 3})
+
+		var coded *m.CodedError
+		require.ErrorAs(t, err, &coded)
+		assert.Equal(t, m.ExitTestsFail, coded.Code)
+		assert.Contains(t, err.Error(), "tests of ./flaky fail in 1 of 3 runs without any mutation (1 mutant)")
+		assert.Empty(t, saved)
+	})
+
+	t.Run("skip", func(t *testing.T) {
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(flaky).Once()
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Twice()
+		ws.MockWorkspace.EXPECT().Run(mock.Anything, mutation).Return(killedResult(mutation), nil).Once()
+
+		skips := &skipRecorder{skipped: map[string][]string{}}
+		err, saved, reporter := runCheckedScored(t, ctx, ws, []m.Mutation{mutation},
+			domain.TestArgs{BaselineRuns: 3, Flaky: domain.FlakySkip}, domain.WithTestFlags(skips))
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"flaky/max.go"}, saved)
+		assert.Equal(t, map[string][]string{"./flaky": {"TestNet"}}, skips.skipped)
+		assert.Equal(t, []domain.FlakyTests{{Package: "./flaky", Tests: []string{"TestNet"}, Failed: 1, Runs: 3}}, reporter.score.Flaky)
+	})
+
+	t.Run("fail keeps the tests, with a test command too", func(t *testing.T) {
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(flaky).Once()
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Once()
+
+		skips := &skipRecorder{skipped: map[string][]string{}}
+		err, _, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{BaselineRuns: 2, Flaky: domain.FlakyFail}, domain.WithTestFlags(skips))
+
+		require.Error(t, err)
+		assert.Empty(t, skips.skipped)
+	})
+
+	t.Run("skip without a test name fails", func(t *testing.T) {
+		panicking := &domain.FailingTestsError{Package: "./flaky", Output: "panic: boom\nFAIL\n"}
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(panicking).Once()
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Once()
+
+		skips := &skipRecorder{skipped: map[string][]string{}}
+		err, _, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{BaselineRuns: 2, Flaky: domain.FlakySkip}, domain.WithTestFlags(skips))
+
+		require.ErrorContains(t, err, "fail in 1 of 2 runs")
+		assert.Empty(t, skips.skipped)
+	})
+
+	t.Run("skip with a steady baseline skips nothing", func(t *testing.T) {
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Twice()
+		ws.MockWorkspace.EXPECT().Run(mock.Anything, mutation).Return(killedResult(mutation), nil).Once()
+
+		skips := &skipRecorder{skipped: map[string][]string{}}
+		err, _, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{BaselineRuns: 2, Flaky: domain.FlakySkip}, domain.WithTestFlags(skips))
+
+		require.NoError(t, err)
+		assert.Empty(t, skips.skipped)
+	})
+
+	t.Run("one run by default", func(t *testing.T) {
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Once()
+		ws.MockWorkspace.EXPECT().Run(mock.Anything, mutation).Return(killedResult(mutation), nil).Once()
+
+		err, _, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{})
+		require.NoError(t, err)
+	})
 }
