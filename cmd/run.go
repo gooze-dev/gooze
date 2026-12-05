@@ -123,6 +123,7 @@ func runTestArgs(estimateArgs domain.EstimateArgs, shardIndex, totalShards int, 
 		BaselineRuns:       configInt(config.KeyRunBaselineRuns),
 		Flaky:              domain.FlakyPolicy(viper.GetString(config.KeyRunFlaky)),
 		TestSelection:      domain.TestSelection(viper.GetString(config.KeyRunTestSelection)),
+		TimeoutRetries:     configInt(config.KeyRunTimeoutRetries),
 	}
 }
 
