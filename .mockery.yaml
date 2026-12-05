@@ -2,7 +2,9 @@
 # Mockery configuration for generating mocks
 with-expecter: true
 # Every mock starts with //gooze:ignore, so gooze never mutates generated
-# mocks, wherever they live (e.g. pkg/config/mock_Registry.go).
+# mocks, wherever they live (e.g. pkg/config/mocks/mock_Registry.go). The
+# mocks of the public pkg packages live in mocks packages beside them, so
+# importing pkg/... never pulls testify into another module.
 boilerplate-file: .mockery-boilerplate.txt
 disable-version-string: true
 packages:
@@ -33,27 +35,24 @@ packages:
       UI:
   gooze.dev/pkg/gooze/pkg:
     config:
-      inpackage: true
-      dir: '{{.InterfaceDir}}'
-      outpkg: '{{.PackageName}}'
+      dir: '{{.InterfaceDir}}/mocks'
+      outpkg: mocks
       filename: mock_{{.InterfaceName}}.go
       mockname: Mock{{.InterfaceName}}
     interfaces:
       FileSpill:
   gooze.dev/pkg/gooze/pkg/config:
     config:
-      inpackage: true
-      dir: '{{.InterfaceDir}}'
-      outpkg: '{{.PackageName}}'
+      dir: '{{.InterfaceDir}}/mocks'
+      outpkg: mocks
       filename: mock_{{.InterfaceName}}.go
       mockname: Mock{{.InterfaceName}}
     interfaces:
       Registry:
   gooze.dev/pkg/gooze/pkg/report:
     config:
-      inpackage: true
-      dir: '{{.InterfaceDir}}'
-      outpkg: '{{.PackageName}}'
+      dir: '{{.InterfaceDir}}/mocks'
+      outpkg: mocks
       filename: mock_{{.InterfaceName}}.go
       mockname: Mock{{.InterfaceName}}
     interfaces:

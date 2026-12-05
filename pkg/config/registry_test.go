@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestDefaultRegistry_DelegatesToPackageFunctions(t *testing.T) {
@@ -18,15 +17,4 @@ func TestDefaultRegistry_DelegatesToPackageFunctions(t *testing.T) {
 	want, wantOK := Lookup(KeyRunParallel)
 	assert.Equal(t, wantOK, ok)
 	assert.Equal(t, want, field)
-}
-
-func TestMockRegistry_FakesRegistry(t *testing.T) {
-	mock := NewMockRegistry(t)
-	mock.EXPECT().Lookup("run.parallel").Return(Field{Name: "parallel", Kind: KindInt}, true).Once()
-
-	var registry Registry = mock
-
-	field, ok := registry.Lookup("run.parallel")
-	require.True(t, ok)
-	assert.Equal(t, KindInt, field.Kind)
 }

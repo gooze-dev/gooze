@@ -4,7 +4,10 @@ import (
 	"errors"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -762,20 +765,6 @@ func TestFromSlice_TempDirUnavailableReturnsError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestMockFileSpill_FakesFileSpill(t *testing.T) {
-	mock := NewMockFileSpill[string](t)
-	mock.EXPECT().Len().Return(uint64(2))
-	mock.EXPECT().Get(uint64(1)).Return("b", nil)
-
-	var spill FileSpill[string] = mock
-
-	require.Equal(t, uint64(2), spill.Len())
-
-	item, err := spill.Get(1)
-	require.NoError(t, err)
-	require.Equal(t, "b", item)
-}
-
 func TestFileSpill_GetAtOrBeyondLengthIsOutOfBounds(t *testing.T) {
 	spill, err := FromSlice([]int{1, 2})
 	require.NoError(t, err)
@@ -811,4 +800,36 @@ func TestFileSpill_CloseReportsRemoveError(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	require.Error(t, spill.Close())
+}
+
+// The public packages are imported by other modules, so they may only pull in
+// the standard library and yaml. Their mocks live in mocks packages, which
+// only tests import.
+func TestPublicPackages_ImportOnlyStandardLibraryAndYAML(t *testing.T) {
+	list := func(args ...string) []string {
+		out, err := exec.CommandContext(t.Context(), "go", append([]string{"list"}, args...)...).Output()
+		require.NoError(t, err)
+
+		return strings.Fields(string(out))
+	}
+
+	var public []string
+
+	for _, p := range list("./...") {
+		if !strings.HasSuffix(p, "/mocks") {
+			public = append(public, p)
+		}
+	}
+
+	allowed := regexp.MustCompile(`^(gooze\.dev/pkg/gooze/pkg(/.*)?|gopkg\.in/yaml\.v3)$`)
+
+	var outside []string
+
+	for _, dep := range list(append([]string{"-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}"}, public...)...) {
+		if !allowed.MatchString(dep) {
+			outside = append(outside, dep)
+		}
+	}
+
+	require.Empty(t, outside)
 }
