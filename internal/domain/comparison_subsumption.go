@@ -47,6 +47,14 @@ func subsumeComparisons(expr ast.Node, mutations []m.Mutation, content []byte) [
 	})
 }
 
+// subsume is subsumeComparisons that counts the mutants it leaves out.
+func (c *buildChecks) subsume(expr ast.Node, mutations []m.Mutation, content []byte) []m.Mutation {
+	kept := subsumeComparisons(expr, mutations, content)
+	c.subsumed += len(mutations) - len(kept)
+
+	return kept
+}
+
 // orderedOperands reports whether type information knows an operand of n,
 // a comparison, to be an integer or a string: then less, equal and greater
 // are the only outcomes, which subsumeComparisons relies on. Floats have a

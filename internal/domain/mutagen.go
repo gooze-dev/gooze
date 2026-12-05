@@ -420,7 +420,7 @@ func (w *mutationWalk) visit(n ast.Node, rule string) bool {
 
 	mutations = w.ignore.keepChanged(mutations, w.fset, w.file, w.content, w.mutationType)
 	if w.mutationType == mgen.Comparison && !w.checks.typed.comparison.AllReplacements && w.checks.orderedOperands(n) {
-		mutations = subsumeComparisons(n, mutations, w.content)
+		mutations = w.checks.subsume(n, mutations, w.content)
 	}
 
 	for _, mutation := range mutations {

@@ -29,6 +29,8 @@ type buildChecks struct {
 	// there.
 	unordered map[int]bool
 	skipped   map[string]int
+	// subsumed counts the comparison mutants subsumption left out.
+	subsumed int
 }
 
 // newBuildChecks indexes the divisions, switches and comparisons of file.
@@ -284,5 +286,10 @@ func (c *buildChecks) logSkipped(file string) {
 		if count > 0 { //gooze:ignore comparison
 			slog.Debug("Skipped mutants that can't build", "file", file, "mutagen", name, "count", count)
 		}
+	}
+
+	// Equivalent mutant: a count is never negative.
+	if c.subsumed > 0 { //gooze:ignore comparison
+		slog.Debug("Left out comparison mutants that others subsume", "file", file, "count", c.subsumed)
 	}
 }
