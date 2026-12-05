@@ -428,3 +428,53 @@ func TestGenerateComparisonMutations_RangeKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestSufficientComparisons(t *testing.T) {
+	for _, tc := range []struct {
+		op         token.Token
+		impossible Orderings
+		want       []token.Token
+	}{
+		{token.LSS, 0, []token.Token{token.LEQ, token.NEQ}},
+		{token.GTR, 0, []token.Token{token.GEQ, token.NEQ}},
+		{token.LEQ, 0, []token.Token{token.LSS, token.EQL}},
+		{token.GEQ, 0, []token.Token{token.GTR, token.EQL}},
+		{token.EQL, 0, []token.Token{token.LEQ, token.GEQ}},
+		{token.NEQ, 0, []token.Token{token.LSS, token.GTR}},
+		// len(x) != 0: nothing is below 0, so > behaves as != and the other
+		// replacements are told apart on equal and greater alone.
+		{token.NEQ, Less, []token.Token{token.LSS, token.GEQ}},
+		// i < n in a counting loop: i never passes n.
+		{token.LSS, Greater, []token.Token{token.GTR, token.LEQ}},
+	} {
+		got := SufficientComparisons(tc.op, getComparisonAlternatives(tc.op), tc.impossible)
+		assert.Equal(t, tc.want, got, "%s without %03b", tc.op, tc.impossible)
+	}
+
+	// Operands without an order: only == and != build.
+	assert.Equal(t, []token.Token{token.NEQ}, SufficientComparisons(token.EQL, []token.Token{token.NEQ}, 0))
+}
+
+// TestSufficientComparisons_SubsumeTheRest proves, for every operator and
+// every impossible ordering, that a test telling a kept replacement from the
+// original also tells apart each one left out: on the orderings that can
+// occur, every left-out replacement differs wherever some kept one does.
+func TestSufficientComparisons_SubsumeTheRest(t *testing.T) {
+	for _, op := range []token.Token{token.LSS, token.GTR, token.LEQ, token.GEQ, token.EQL, token.NEQ} {
+		for _, impossible := range []Orderings{0, Less, Equal, Greater} {
+			kept := SufficientComparisons(op, getComparisonAlternatives(op), impossible)
+			require.NotEmpty(t, kept, "%s without %03b", op, impossible)
+
+			for _, alt := range getComparisonAlternatives(op) {
+				d := Differs(op, alt) &^ impossible
+				if slices.Contains(kept, alt) || d == 0 {
+					continue
+				}
+
+				assert.True(t, slices.ContainsFunc(kept, func(k token.Token) bool {
+					return (Differs(op, k)&^impossible)&^d == 0
+				}), "%s -> %s (differs on %03b) is subsumed by none of %v", op, alt, d, kept)
+			}
+		}
+	}
+}

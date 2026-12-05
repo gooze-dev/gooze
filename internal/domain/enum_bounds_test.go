@@ -29,7 +29,7 @@ func enumMutants(t *testing.T, dir string, enumBounds bool) []string {
 	require.True(t, ok)
 
 	err := mg.StreamMutationsWith(context.Background(), makeSourceV2(t, filepath.Join(dir, "p.go")),
-		domain.MutationOptions{EnumBounds: enumBounds}, func(mutation m.Mutation) error {
+		domain.MutationOptions{EnumBounds: enumBounds, AllReplacements: true}, func(mutation m.Mutation) error {
 			mutations = append(mutations, mutation)
 			return nil
 		}, mgen.Comparison)

@@ -115,9 +115,9 @@ func walkIgnored(
 		}
 
 		nodeLine := fset.PositionFor(n.Pos(), true).Line
-		mutations := generateMutationsForNode(mutationType, n, fset, content, source, checks.typed.comparison)
+		mutations := checks.keepBuilding(mutationType, sortEquivalent(generateMutationsForNode(mutationType, n, fset, content, source, checks.typed.comparison), n, fset, partlyEquivalent, false), n, fset, content)
 
-		for _, mutation := range checks.keepBuilding(mutationType, sortEquivalent(mutations, n, fset, partlyEquivalent, false), n, fset, content) {
+		for _, mutation := range ignore.testedComparisons(mutationType, n, mutations, content, checks.typed.comparison.AllReplacements) {
 			if !ignore.markIgnored(&mutation, nodeLine, fset, tokenFile, content, funcs) {
 				continue
 			}
@@ -313,4 +313,17 @@ func formatCounts(counts map[string]int) string {
 	}
 
 	return strings.Join(parts, ", ")
+}
+
+// testedComparisons returns the comparison mutants of n that a run would test
+// without the directives: no enum bound mutant, and the replacements that
+// subsume the others unless all is set. Other mutants pass unchanged.
+func (ix ignoreIndex) testedComparisons(mutationType mgen.Type, n ast.Node, mutations []m.Mutation, content []byte, all bool) []m.Mutation {
+	if mutationType != mgen.Comparison || all {
+		return mutations
+	}
+
+	return subsumeComparisons(n, slices.DeleteFunc(mutations, func(mutation m.Mutation) bool {
+		return ix.isEnumBoundMutant(mutationType, firstDifference(content, mutation.MutatedCode), mutation.MutatedCode)
+	}), content)
 }

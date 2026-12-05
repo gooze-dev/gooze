@@ -51,6 +51,9 @@ type EstimateArgs struct {
 	// ProjectMutagens are the mutagens of the project's full run (run.mutagens);
 	// empty means DefaultMutations. They don't narrow the run.
 	ProjectMutagens []string
+	// AllReplacements generates the comparison replacements that others
+	// subsume too (mutagen.comparison.subsumption: false).
+	AllReplacements bool
 	// EnumBounds skips the comparison mutants that are equivalent when an
 	// enum's lowest and highest constants bound its type (mutagen.comparison.enum_bounds).
 	EnumBounds bool
@@ -68,7 +71,7 @@ type EstimateArgs struct {
 
 // mutationOptions returns the options of the mutations args generates.
 func (a EstimateArgs) mutationOptions() MutationOptions {
-	return MutationOptions{EnumBounds: a.EnumBounds, Arid: a.Arid}
+	return MutationOptions{EnumBounds: a.EnumBounds, Arid: a.Arid, AllReplacements: a.AllReplacements}
 }
 
 // TestArgs contains the arguments for running mutation tests.
