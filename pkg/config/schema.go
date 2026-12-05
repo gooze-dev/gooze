@@ -149,7 +149,7 @@ func runField() Field {
 		},
 		{
 			Name: "test_selection", Kind: KindEnum, Default: "package", Enum: []string{"package", "covering"},
-			Doc: "Which tests run against a mutant: package runs every test of its package; covering runs only those that cover its line, mapped once per package by running each test with a coverage profile, and a line no test covers makes the mutant not covered.",
+			Doc: "Which tests run against a mutant: package runs every test of its package; covering runs only those that cover its line, mapped once per package by running each test with a coverage profile, and a line no test covers makes the mutant not covered. It assumes no test depends on what another one leaves behind.",
 		},
 		{
 			Name: "test_flags", Kind: KindStringList, Default: []string{},
