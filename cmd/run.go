@@ -165,7 +165,7 @@ func configureRunFlags(cmd *cobra.Command) (report.ThresholdFlags, report.Thresh
 
 	cmd.Flags().StringVar(&runPatternFlag, runFlagName, "", "mutate only functions matching this regular expression, as for go test -run (matches Name, or Type.Name for methods)")
 
-	cmd.Flags().StringSliceVar(&runMutagensFlag, mutagensFlagName, schemaDefault[[]string](config.KeyRunMutagens), "mutagens to run, comma-separated: "+strings.Join(mgen.Names(), ", ")+" (default all but branch, statement and loop)")
+	cmd.Flags().StringSliceVar(&runMutagensFlag, mutagensFlagName, schemaDefault[[]string](config.KeyRunMutagens), "narrow the run to these mutagens, comma-separated, in place of run.mutagens; its reports go to run/: "+strings.Join(mgen.Names(), ", "))
 	runMutagensFlagSet = cmd.Flags().Lookup(mutagensFlagName)
 	bindFlagToConfig(runMutagensFlagSet, config.KeyRunMutagens)
 

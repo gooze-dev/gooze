@@ -1105,7 +1105,7 @@ func (s sourceSet) close() {
 // mutations for it but its stored reports hold no results of that mutagen,
 // such as a mutagen added to gooze after the file was tested. The caller must
 // close the set.
-func (w *workflow) resolveSources(ctx context.Context, args EstimateArgs, types []mgen.Type) (sourceSet, error) {
+func (w *workflow) resolveSources(ctx context.Context, args EstimateArgs, sel Selection) (sourceSet, error) {
 	scanned, err := w.scanSources(ctx, args)
 	if err != nil {
 		return sourceSet{}, err
@@ -1115,7 +1115,7 @@ func (w *workflow) resolveSources(ctx context.Context, args EstimateArgs, types 
 		return sourceSet{scanned: scanned, changed: scanned}, nil
 	}
 
-	changed, deleted, err := w.reports.CheckUpdates(ctx, args.Reports, scanned, w.untested(ctx, args.mutationOptions(), types))
+	changed, deleted, err := w.reports.CheckUpdates(ctx, args.Reports, scanned, w.untested(ctx, args.mutationOptions(), sel.Types(), sel.exactTypes()))
 	if err != nil {
 		closeSpill("scanned sources", scanned)
 		return sourceSet{}, fmt.Errorf("check updates: %w", err)
@@ -1138,10 +1138,18 @@ func (w *workflow) streamMutations(ctx context.Context, source rpt.Source, opts 
 }
 
 // untested reports whether any of types that a source's stored reports hold
-// no results of generates a mutation for it. A source that can't be read or
-// parsed counts as untested, so the run reports the error.
-func (w *workflow) untested(ctx context.Context, opts MutationOptions, types []mgen.Type) func(rpt.Source, []string) bool {
+// no results of generates a mutation for it. With exact, results of a mutagen
+// outside types also make it untested, so its reports are replaced by ones of
+// types alone. A source that can't be read or parsed counts as untested, so
+// the run reports the error.
+func (w *workflow) untested(ctx context.Context, opts MutationOptions, types []mgen.Type, exact bool) func(rpt.Source, []string) bool {
 	return func(source rpt.Source, tested []string) bool {
+		if exact && slices.ContainsFunc(tested, func(name string) bool {
+			return !slices.ContainsFunc(types, func(t mgen.Type) bool { return t.Name == name })
+		}) {
+			return true
+		}
+
 		missing := slices.DeleteFunc(slices.Clone(types), func(t mgen.Type) bool {
 			return slices.Contains(tested, t.Name)
 		})
@@ -1205,7 +1213,7 @@ func (w *workflow) estimateMutations(ctx context.Context, args EstimateArgs) (Es
 		return Estimation{}, err
 	}
 
-	sources, err := w.resolveSources(ctx, args, sel.Types())
+	sources, err := w.resolveSources(ctx, args, sel)
 	if err != nil {
 		return Estimation{}, err
 	}

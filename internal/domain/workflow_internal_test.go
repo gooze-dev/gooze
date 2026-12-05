@@ -170,3 +170,23 @@ func TestMerge_NeedsAReportsDir(t *testing.T) {
 	err := NewWorkflow(nil, nil, nil, nil, nil).Merge(context.Background(), MergeArgs{})
 	require.EqualError(t, err, "reports directory path is required")
 }
+
+func TestWorkflow_Untested_ExactRetestsForeignResults(t *testing.T) {
+	w := &workflow{}
+	types := []mgen.Type{mgen.Comparison, mgen.Arithmetic}
+
+	for name, tc := range map[string]struct {
+		exact  bool
+		tested []string
+		want   bool
+	}{
+		"exact, same mutagens":     {true, []string{"arithmetic", "comparison"}, false},
+		"exact, a foreign mutagen": {true, []string{"comparison", "arithmetic", "unary"}, true},
+		"exact, one sorting first": {true, []string{"boolean", "comparison"}, true},
+		"union keeps foreign ones": {false, []string{"comparison", "arithmetic", "unary"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, w.untested(t.Context(), MutationOptions{}, types, tc.exact)(rpt.Source{}, tc.tested))
+		})
+	}
+}

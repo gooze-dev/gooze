@@ -43,8 +43,9 @@ func TestRun_IsolatedGoCacheLeavesSharedCacheAlone(t *testing.T) {
 }
 
 // TestRun_ConfiguredMutagensReuseResults runs the built gooze on a module
-// whose gooze.yaml sets run.mutagens, the mutagens of the project's full run:
-// the second run reuses the first one's results.
+// whose gooze.yaml sets run.mutagens, the mutagens of the project's full run.
+// Once the project narrows its mutagens, its files are tested again for them
+// alone, and the next run reuses those results.
 func TestRun_ConfiguredMutagensReuseResults(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds gooze and a module")
@@ -63,8 +64,9 @@ func TestRun_ConfiguredMutagensReuseResults(t *testing.T) {
 	args := []string{"run", "--no-update-check", "./..."}
 
 	for _, step := range []struct{ mutagens, want string }{
-		{"[comparison, arithmetic]", "0 cached, 9 tested"},
-		{"[comparison, arithmetic]", "9 cached, 0 tested"},
+		{"[]", "0 cached, 9 tested"},
+		{"[comparison]", "80.00% (4 killed, 1 survived; 0 cached, 5 tested)"},
+		{"[comparison]", "5 cached, 0 tested"},
 	} {
 		writeFile(t, filepath.Join(module, "gooze.yaml"), "run:\n  mutagens: "+step.mutagens+"\n")
 
