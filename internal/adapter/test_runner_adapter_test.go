@@ -531,7 +531,11 @@ func TestParseCoverProfile(t *testing.T) {
 		"example.com/p/a.go:7.10,7.30 1 0\n" +
 		"example.com/p/sub/b.go:2.1,3.2 1 1\n"
 
-	assert.Equal(t, map[string][][2]int{"a.go": {{3, 5}}, "b.go": {{2, 3}}}, parseCoverProfile(profile))
+	assert.Equal(t, []coverBlock{
+		{file: "a.go", start: 3, end: 5, run: true},
+		{file: "a.go", start: 7, end: 7, run: false},
+		{file: "b.go", start: 2, end: 3, run: true},
+	}, parseCoverProfile(profile))
 
 	malformed := "example.com/p/a.go:3.20,5.2 1 1 extra\n" +
 		"example.com/p/a.go 1 1\n" +
@@ -543,11 +547,13 @@ func TestParseCoverProfile(t *testing.T) {
 
 func TestAddProfile(t *testing.T) {
 	coverage := domain.NewTestCoverage()
-	addProfile(coverage, "TestA", "mode: set\nexample.com/p/a.go:3.20,5.2 1 1\n")
+	addProfile(coverage, "TestA", "mode: set\nexample.com/p/a.go:3.20,5.2 1 1\nexample.com/p/a.go:7.1,8.2 1 0\n")
 
 	assert.Equal(t, []string{"TestA"}, coverage.TestsAt("a.go", 4), "inside the block")
 	assert.Equal(t, []string{"TestA"}, coverage.TestsAt("a.go", 5))
-	assert.Empty(t, coverage.TestsAt("a.go", 6))
+	assert.Empty(t, coverage.TestsAt("a.go", 7), "a block the test didn't run")
+	assert.True(t, coverage.Measured("a.go", 8))
+	assert.False(t, coverage.Measured("a.go", 6), "between blocks")
 }
 
 func TestParseTestList(t *testing.T) {

@@ -28,6 +28,7 @@ func (w *coverageWorkspace) TestCoverage(context.Context, m.Mutation) (*TestCove
 
 func TestTestChecks_SelectTests(t *testing.T) {
 	coverage := NewTestCoverage()
+	coverage.Measure("a.go", 1, 9)
 	coverage.Add("TestB", "a.go", 3, 5)
 	coverage.Add("TestA", "a.go", 4, 4)
 	coverage.Add("TestA", "a.go", 4, 6)
@@ -49,6 +50,10 @@ func TestTestChecks_SelectTests(t *testing.T) {
 
 	_, covered = checks.selectTests(context.Background(), ws, at(9))
 	assert.False(t, covered, "no test covers line 9")
+
+	ctx, covered = checks.selectTests(context.Background(), ws, at(12))
+	assert.True(t, covered, "a line no profile counts, such as a package-level initialiser, runs every test")
+	assert.Nil(t, selectedTests(ctx))
 	assert.Equal(t, 1, ws.calls, "one map per package")
 
 	ctx, covered = checks.selectTests(context.Background(), ws, at(0))
@@ -84,6 +89,7 @@ func TestNewTestChecks_CoveringOnlyWhenAsked(t *testing.T) {
 
 func TestTestChecks_SelectTestsNeedsATestFile(t *testing.T) {
 	coverage := NewTestCoverage()
+	coverage.Measure("a.go", 4, 4)
 	coverage.Add("TestA", "a.go", 4, 4)
 	source := rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go"}}
 

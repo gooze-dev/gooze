@@ -71,11 +71,14 @@ func cloneFlags(flags []string) []string {
 	return append([]string(nil), flags...)
 }
 
-// addProfile records in coverage the lines profile counts as run by test.
+// addProfile records in coverage the blocks profile counts, and the lines it
+// counts as run by test.
 func addProfile(coverage *domain.TestCoverage, test, profile string) {
-	for file, ranges := range parseCoverProfile(profile) {
-		for _, lines := range ranges {
-			coverage.Add(test, file, lines[0], lines[1])
+	for _, block := range parseCoverProfile(profile) {
+		coverage.Measure(block.file, block.start, block.end)
+
+		if block.run {
+			coverage.Add(test, block.file, block.start, block.end)
 		}
 	}
 }
@@ -93,16 +96,22 @@ func parseTestList(out string) []string {
 	return tests
 }
 
-// parseCoverProfile returns the line ranges of the blocks a coverage profile
-// counts as run, by file name.
-func parseCoverProfile(profile string) map[string][][2]int {
-	covered := map[string][][2]int{}
+// coverBlock is a block of a coverage profile: lines start to end of file,
+// and whether the run counted it.
+type coverBlock struct {
+	file       string
+	start, end int
+	run        bool
+}
+
+// parseCoverProfile returns the blocks of a coverage profile.
+func parseCoverProfile(profile string) []coverBlock {
+	var blocks []coverBlock
 
 	for line := range strings.Lines(profile) {
 		// file:startLine.startCol,endLine.endCol statements count
 		fields := strings.Fields(line)
-		// Equivalent: a count is a non-negative number, so == "0" is <= "0".
-		if len(fields) != 3 || fields[2] == "0" { //gooze:ignore comparison
+		if len(fields) != 3 {
 			continue
 		}
 
@@ -117,9 +126,8 @@ func parseCoverProfile(profile string) map[string][][2]int {
 			continue
 		}
 
-		name := path.Base(filepath.ToSlash(file))
-		covered[name] = append(covered[name], [2]int{startLine, endLine})
+		blocks = append(blocks, coverBlock{file: path.Base(filepath.ToSlash(file)), start: startLine, end: endLine, run: fields[2] != "0"})
 	}
 
-	return covered
+	return blocks
 }

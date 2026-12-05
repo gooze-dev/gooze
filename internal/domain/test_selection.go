@@ -14,6 +14,9 @@ import (
 // files, by file name.
 type TestCoverage struct {
 	byFile map[string][]coveredLines
+	// measured holds the lines of every block a profile counts, run or not;
+	// code outside them, such as package-level initialisers, isn't measured.
+	measured map[string][][2]int
 }
 
 type coveredLines struct {
@@ -23,12 +26,22 @@ type coveredLines struct {
 
 // NewTestCoverage returns a TestCoverage that knows no test.
 func NewTestCoverage() *TestCoverage {
-	return &TestCoverage{byFile: map[string][]coveredLines{}}
+	return &TestCoverage{byFile: map[string][]coveredLines{}, measured: map[string][][2]int{}}
 }
 
 // Add records that test covers lines start to end of file.
 func (c *TestCoverage) Add(test, file string, start, end int) {
 	c.byFile[file] = append(c.byFile[file], coveredLines{test: test, start: start, end: end})
+}
+
+// Measure records that profiles count lines start to end of file.
+func (c *TestCoverage) Measure(file string, start, end int) {
+	c.measured[file] = append(c.measured[file], [2]int{start, end})
+}
+
+// Measured reports whether a profile counts line of file.
+func (c *TestCoverage) Measured(file string, line int) bool {
+	return slices.ContainsFunc(c.measured[file], func(lines [2]int) bool { return lines[0] <= line && line <= lines[1] })
 }
 
 // TestsAt returns the tests that cover line of file, in name order.
@@ -132,8 +145,8 @@ const (
 
 // selectTests limits the tests run against mutation under ctx to those that
 // cover its line, when checks select them; false when none covers it. A
-// package whose coverage the workspace can't map, or a mutant without a line,
-// runs every test.
+// package whose coverage the workspace can't map, a mutant without a line, or
+// one outside the statements profiles count runs every test.
 func (c *testChecks) selectTests(ctx context.Context, ws Workspace, mutation m.Mutation) (context.Context, bool) {
 	reader, ok := ws.(TestCoverageReader)
 	// Equivalent: lines start at 1, so == 0 is <= 0.
@@ -154,7 +167,14 @@ func (c *testChecks) selectTests(ctx context.Context, ws Workspace, mutation m.M
 		return ctx, true
 	}
 
-	tests := coverage.TestsAt(filepath.Base(mutation.Source.Origin.FullPath), mutation.Line)
+	file := filepath.Base(mutation.Source.Origin.FullPath)
+	if !coverage.Measured(file, mutation.Line) {
+		// Not a statement a profile counts, such as a package-level
+		// initialiser: run every test.
+		return ctx, true
+	}
+
+	tests := coverage.TestsAt(file, mutation.Line)
 	if len(tests) == 0 {
 		return ctx, false
 	}
