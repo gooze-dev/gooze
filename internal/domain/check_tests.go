@@ -144,7 +144,7 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 var adviceOrder = []string{adviceMemory, adviceDisk, adviceTimeout, adviceFailing}
 
 const (
-	adviceMemory  = "Raise run.mutation_memory (0 is no limit), then run gooze again."
+	adviceMemory  = "Raise run.mutation_memory, then run gooze again."
 	adviceDisk    = "Raise run.mutation_disk (0 is no limit), then run gooze again."
 	adviceTimeout = "Raise run.mutation_timeout, or speed these tests up, then run gooze again."
 	adviceFailing = "Fix these tests (go test should pass), then run gooze again."

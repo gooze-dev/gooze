@@ -67,7 +67,7 @@ func TestUntestedPackages_AdviceFitsEachCause(t *testing.T) {
 		},
 		"memory": {
 			FailingTestsError{Package: "./a", OverMemory: true, TimedOut: true},
-			"Raise run.mutation_memory (0 is no limit), then run gooze again.",
+			"Raise run.mutation_memory, then run gooze again.",
 		},
 		"disk": {
 			FailingTestsError{Package: "./a", OverDisk: true, TimedOut: true},
@@ -93,6 +93,6 @@ func TestUntestedPackages_AdviceForEveryCauseOnceInCauseOrder(t *testing.T) {
 
 	assert.True(t, strings.HasSuffix(untested.err().Error(), `
 
-Raise run.mutation_memory (0 is no limit), then run gooze again.
+Raise run.mutation_memory, then run gooze again.
 Fix these tests (go test should pass), then run gooze again.`), untested.err().Error())
 }

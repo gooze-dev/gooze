@@ -149,7 +149,7 @@ func configureRunFlags(cmd *cobra.Command) (report.ThresholdFlags, report.Thresh
 	cmd.Flags().Int64Var(&mutationTimeoutFlag, mutationTimeoutFlagName, int64(schemaDefault[int](config.KeyRunMutationTimeout)), "timeout duration for testing a mutation in seconds")
 	bindFlagToConfig(cmd.Flags().Lookup(mutationTimeoutFlagName), config.KeyRunMutationTimeout)
 
-	cmd.Flags().Int64Var(&mutationMemoryFlag, mutationMemoryFlagName, int64(schemaDefault[int](config.KeyRunMutationMemory)), "memory limit of a mutation's tests in MiB, all their processes together; 0, the default, is no limit (linux only)")
+	cmd.Flags().Int64Var(&mutationMemoryFlag, mutationMemoryFlagName, int64(schemaDefault[int](config.KeyRunMutationMemory)), "memory limit of a mutation's tests in MiB, all their processes together; 0, the default, stops them at half of the memory of the machine or container (linux only)")
 	bindFlagToConfig(cmd.Flags().Lookup(mutationMemoryFlagName), config.KeyRunMutationMemory)
 
 	cmd.Flags().Int64Var(&mutationDiskFlag, mutationDiskFlagName, int64(schemaDefault[int](config.KeyRunMutationDisk)), "disk space limit of a mutation's tests in MiB, for their temp files and their build; 0, the default, is no limit")

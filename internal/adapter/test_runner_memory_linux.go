@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -26,7 +27,41 @@ func totalMemory() int64 {
 	//gooze:ignore arithmetic
 	total := uint64(info.Totalram) * uint64(info.Unit) //nolint:unconvert // Totalram is a uint32 on 32-bit systems.
 
-	return int64(min(total, math.MaxInt64))
+	return memoryOf(int64(min(total, math.MaxInt64)), cgroupMemoryLimit(cgroupDir))
+}
+
+// cgroupDir is where the cgroup of the process is mounted, in a container.
+const cgroupDir = "/sys/fs/cgroup"
+
+// memoryOf returns the memory a process can use: the machine's total, or the
+// limit of its cgroup when that is lower, as in a container.
+func memoryOf(total, cgroupLimit int64) int64 {
+	// Equivalent: a cgroup limit is never negative.
+	if cgroupLimit > 0 { //gooze:ignore comparison
+		return min(total, cgroupLimit)
+	}
+
+	return total
+}
+
+// cgroupMemoryLimit returns the memory limit of the cgroup mounted at dir
+// (cgroup v2, then v1), or 0 when there is none.
+func cgroupMemoryLimit(dir string) int64 {
+	for _, name := range []string{"memory.max", filepath.Join("memory", "memory.limit_in_bytes")} {
+		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // a fixed file under the cgroup mount.
+		if err != nil {
+			continue
+		}
+
+		limit, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+		if err != nil {
+			return 0
+		}
+
+		return limit
+	}
+
+	return 0
 }
 
 func watchMemory(cmd *exec.Cmd, limit int64) func() bool {
