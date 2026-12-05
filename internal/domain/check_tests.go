@@ -140,18 +140,28 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 	})
 }
 
+// adviceOrder lists every advice in the order a run prints them.
+var adviceOrder = []string{adviceMemory, adviceDisk, adviceTimeout, adviceFailing}
+
+const (
+	adviceMemory  = "Raise run.mutation_memory (0 is no limit), then run gooze again."
+	adviceDisk    = "Raise run.mutation_disk (0 is no limit), then run gooze again."
+	adviceTimeout = "Raise run.mutation_timeout, or speed these tests up, then run gooze again."
+	adviceFailing = "Fix these tests (go test should pass), then run gooze again."
+)
+
 // advice tells what to change so the package's mutants are tested: the
 // limit the tests outgrew, or the tests themselves.
 func (e *FailingTestsError) advice() string {
 	switch {
 	case e.OverMemory:
-		return "Raise run.mutation_memory in gooze.yaml (0 is no limit), then run gooze again."
+		return adviceMemory
 	case e.OverDisk:
-		return "Raise run.mutation_disk in gooze.yaml (0 is no limit), then run gooze again."
+		return adviceDisk
 	case e.TimedOut:
-		return "Raise run.mutation_timeout, or speed these tests up, then run gooze again."
+		return adviceTimeout
 	default:
-		return "Fix these tests (go test should pass), then run gooze again."
+		return adviceFailing
 	}
 }
 
@@ -219,6 +229,9 @@ func (u *untestedPackages) err() error {
 			advice = append(advice, pkg.err.advice())
 		}
 	}
+
+	// In the order of advice's cases, whichever package a worker saw first.
+	slices.SortFunc(advice, func(a, b string) int { return slices.Index(adviceOrder, a) - slices.Index(adviceOrder, b) })
 
 	b.WriteString("\n\n" + strings.Join(advice, "\n"))
 
