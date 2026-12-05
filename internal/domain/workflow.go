@@ -587,7 +587,8 @@ func (w *workflow) scoreRun(ctx context.Context, args TestArgs, sel Selection, r
 
 	score = score.timeoutsKilled(args.Thresholds.TimeoutsKilled)
 	// Only a run that tested a mutant can have tested stale results again.
-	score.CacheReset = sources.cacheReset && score.Tested > 0
+	// Equivalent: Tested is never negative, so > 0 is != 0.
+	score.CacheReset = sources.cacheReset && score.Tested > 0 //gooze:ignore comparison
 	score.Timing = run.timing
 	score.Timing.Elapsed = time.Since(run.started)
 	score.ChangedTests = sel.Diff.ChangedTests()

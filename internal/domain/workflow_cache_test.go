@@ -408,3 +408,21 @@ func TestWorkflow_Test_ReportsWithoutACacheKeyStayCached(t *testing.T) {
 	assert.Equal(t, 3, score.Cached)
 	assert.False(t, score.CacheReset)
 }
+
+func TestWorkflow_Test_StaleResultsWithNothingToTestSayNothing(t *testing.T) {
+	fx := newCacheFixture(t)
+	stale := m.Report{Source: fx.a, Result: m.Result{mgen.Arithmetic: {{MutationID: "a-4", Status: rpt.Killed}}}, CacheKey: m.CacheKeyVersion - 1}
+	writeReports(t, fx.reports, stale)
+
+	var (
+		score      domain.MutationScore
+		estimation domain.Estimation
+	)
+
+	// The stale file is tested again, but has no mutant left in the run.
+	wf := cachedRunWorkflow(t, []rpt.Source{fx.a}, nil, &score, &estimation)
+	require.NoError(t, wf.Test(context.Background(), cachedTestArgs(fx.reports)))
+
+	assert.Zero(t, score.Tested)
+	assert.False(t, score.CacheReset)
+}
