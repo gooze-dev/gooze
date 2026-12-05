@@ -1,7 +1,6 @@
 ---
-# gooze's own mutation testing settings. Every key is listed; the ones that
-# differ from the defaults are paths.exclude, run.fail_fast and
-# threshold.diff.total.
+# gooze's own mutation testing settings.
+# Leave run.parallel unset to use each installed version's default.
 # Reference: https://gooze.dev/docs/config/
 output: .gooze-reports        # Directory where mutation reports are written.
 no_cache: false               # Disable incremental caching and force a full re-run.
@@ -11,7 +10,6 @@ paths:                        # Path selection settings.
   exclude: [^vendor/, ^mock_]     # Regular-expression patterns of files to skip (e.g. '^vendor/').
 
 run:                          # Mutation run settings.
-  parallel: 0                 # Number of concurrent mutation workers. 0 uses Go's GOMAXPROCS.
   mutation_timeout: 120       # Per-mutation timeout in seconds.
   mutation_memory: 1024       # Memory limit of a mutation's tests in MiB, all their processes together; above it they are killed and the mutation is reported as a timeout. 0 sets no limit of its own, but the tests of each mutant still stop at half of the memory of the machine or its container, which only a runaway mutant reaches. Linux only. Default: 0.
   mutation_disk: 1024         # Disk space limit of a mutation's tests in MiB, for their temp files and their build; above it they are killed and the mutation is reported as a timeout. 0 is no limit. Default: 0.
