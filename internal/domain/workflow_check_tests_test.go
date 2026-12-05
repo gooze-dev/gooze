@@ -138,11 +138,13 @@ func TestWorkflow_TestIsolatesOverlayTestsByPackage(t *testing.T) {
 		mode        domain.WorkspaceMode
 		secondDir   string
 		wantRunning int
+		cancel      bool
 	}{
-		{"default overlay in the same package", "", "a", 1},
-		{"overlay in the same package", domain.WorkspaceOverlay, "a", 1},
-		{"overlay in different packages", domain.WorkspaceOverlay, "b", 2},
-		{"deep copy in the same package", domain.WorkspaceDeepCopy, "a", 2},
+		{"default overlay in the same package", "", "a", 1, false},
+		{"overlay in the same package", domain.WorkspaceOverlay, "a", 1, false},
+		{"overlay in different packages", domain.WorkspaceOverlay, "b", 2, false},
+		{"deep copy in the same package", domain.WorkspaceDeepCopy, "a", 2, false},
+		{"canceled while waiting for the same package", domain.WorkspaceOverlay, "a", 1, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -152,6 +154,14 @@ func TestWorkflow_TestIsolatesOverlayTestsByPackage(t *testing.T) {
 				}
 				started := make(chan struct{}, len(mutations))
 				release := make(chan struct{})
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+
+				wantRuns := len(mutations)
+				if tt.cancel {
+					wantRuns = tt.wantRunning
+				}
+
 				ws := new(domainmocks.MockWorkspace)
 				ws.EXPECT().Close(mock.Anything).Return()
 				ws.EXPECT().Run(mock.Anything, mock.Anything).
@@ -160,11 +170,11 @@ func TestWorkflow_TestIsolatesOverlayTestsByPackage(t *testing.T) {
 						<-release
 
 						return killedResult(mutation), nil
-					}).Times(len(mutations))
+					}).Times(wantRuns)
 
 				done := make(chan error, 1)
 				go func() {
-					err, _, _ := runChecked(t, context.Background(), ws, mutations, domain.TestArgs{
+					err, _, _ := runChecked(t, ctx, ws, mutations, domain.TestArgs{
 						Threads: 2, Workspace: tt.mode,
 					})
 					done <- err
@@ -172,8 +182,18 @@ func TestWorkflow_TestIsolatesOverlayTestsByPackage(t *testing.T) {
 
 				synctest.Wait()
 				assert.Len(t, started, tt.wantRunning)
+				if tt.cancel {
+					cancel()
+					synctest.Wait()
+				}
+
 				close(release)
-				require.NoError(t, <-done)
+				if tt.cancel {
+					require.ErrorIs(t, <-done, context.Canceled)
+				} else {
+					require.NoError(t, <-done)
+				}
+
 				ws.AssertExpectations(t)
 			})
 		})

@@ -1726,7 +1726,7 @@ func (w *workflow) runMutation(
 		case check.overlay <- struct{}{}:
 			defer func() { <-check.overlay }()
 		case <-ctx.Done():
-			return mutationOutcome{dropped: true}
+			// Cancellation is handled below, even if the slot was also ready.
 		}
 	}
 
