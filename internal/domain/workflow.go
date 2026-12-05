@@ -106,6 +106,9 @@ type TestArgs struct {
 	Flaky FlakyPolicy
 	// TestSelection is which tests run against a mutant.
 	TestSelection TestSelection
+	// TimeoutRetries is how many times a mutant that timed out is tested
+	// again before it counts as a timeout.
+	TimeoutRetries int
 }
 
 // ViewArgs contains the arguments for viewing mutation test reports.
@@ -420,7 +423,7 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 
 	checks := newTestChecks(args.baselinePolicy(), args.TestSelection, args.Workspace)
 	testing := time.Now()
-	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch, checks)
+	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, mutantLimits{timeout: args.MutationTimeout, retries: args.TimeoutRetries}, args.Workspace, watch, checks)
 
 	if reports == nil {
 		slog.Error("Failed to run mutation tests", "error", err)
@@ -1436,7 +1439,7 @@ func (w *workflow) testReports(
 	gate *CoverageIndex,
 	sel Selection,
 	threads int,
-	mutationTimeout time.Duration,
+	limits mutantLimits,
 	workspace WorkspaceMode,
 	watch *failFastWatch,
 	checks *testChecks,
@@ -1467,7 +1470,7 @@ func (w *workflow) testReports(
 	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, queues, results))
 
 	for threadID := range effectiveThreads {
-		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, mutationTimeout, workspace, checks, watch, results))
+		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, limits, workspace, checks, watch, results))
 	}
 
 	runErr := group.Wait()
@@ -1699,7 +1702,7 @@ func (w *workflow) consumeMutations(
 	ctx context.Context,
 	queue <-chan m.Mutation,
 	threadID int,
-	mutationTimeout time.Duration,
+	limits mutantLimits,
 	workspace WorkspaceMode,
 	checks *testChecks,
 	watch *failFastWatch,
@@ -1714,7 +1717,7 @@ func (w *workflow) consumeMutations(
 				continue
 			}
 
-			outcome := w.runMutation(ctx, ws, checks, mutation, threadID, mutationTimeout)
+			outcome := w.runMutation(ctx, ws, checks, mutation, threadID, limits)
 			// Recorded before the next mutation, so a stop starts no other test.
 			if outcome.result != nil {
 				watch.record(outcome.mutation, outcome.result)
@@ -1739,9 +1742,9 @@ func (w *workflow) runMutation(
 	checks *testChecks,
 	mutation m.Mutation,
 	threadID int,
-	mutationTimeout time.Duration,
+	limits mutantLimits,
 ) mutationOutcome {
-	if err := w.checkTests(ctx, checks, ws, mutation, mutationTimeout); err != nil {
+	if err := w.checkTests(ctx, checks, ws, mutation, limits.timeout); err != nil {
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, err: err}
@@ -1757,7 +1760,7 @@ func (w *workflow) runMutation(
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
 
 	started := time.Now()
-	result, err := runWithin(ctx, ws, mutation, mutationTimeout)
+	result, err := runRetrying(ctx, ws, mutation, limits)
 	elapsed := time.Since(started)
 
 	mutation.MutatedCode = nil
@@ -1767,6 +1770,30 @@ func (w *workflow) runMutation(
 	}
 
 	return mutationOutcome{mutation: mutation, result: result, err: err, ran: true, elapsed: elapsed}
+}
+
+// mutantLimits bound the tests of each mutant: timeout, and how many times a
+// mutant that timed out is tested again (run.timeout_retries).
+type mutantLimits struct {
+	timeout time.Duration
+	retries int
+}
+
+// runRetrying runs mutation in ws within limits.timeout, and again up to
+// limits.retries times while it times out: a slow machine or a flaky test can
+// time out once, a mutant that loops forever every time.
+func runRetrying(ctx context.Context, ws Workspace, mutation m.Mutation, limits mutantLimits) (m.Result, error) {
+	result, err := runWithin(ctx, ws, mutation, limits.timeout)
+
+	for range limits.retries {
+		if err != nil || ctx.Err() != nil || !timedOut(result) {
+			break
+		}
+
+		result, err = runWithin(ctx, ws, mutation, limits.timeout)
+	}
+
+	return result, err
 }
 
 // runWithin runs mutation in ws, within timeout when it is positive.
