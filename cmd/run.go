@@ -120,6 +120,8 @@ func runTestArgs(estimateArgs domain.EstimateArgs, shardIndex, totalShards int, 
 		Workspace:          domain.WorkspaceMode(viper.GetString(config.KeyRunWorkspace)),
 		Thresholds:         minimums,
 		FailFast:           domain.FailFast(viper.GetString(config.KeyRunFailFast)),
+		BaselineRuns:       configInt(config.KeyRunBaselineRuns),
+		Flaky:              domain.FlakyPolicy(viper.GetString(config.KeyRunFlaky)),
 	}
 }
 

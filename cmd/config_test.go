@@ -52,6 +52,8 @@ func TestConfigDefaults(t *testing.T) {
 		"run.go_cache":                   "isolated",
 		"run.go_cache_size":              2048,
 		"run.go_cache_prewarm":           false,
+		"run.baseline_runs":              1,
+		"run.flaky":                      "fail",
 		"run.test_flags":                 []string{},
 		"mutagen.comparison.enum_bounds": false,
 		"arid.enabled":                   false,

@@ -84,6 +84,8 @@ func (c *recordingBuildCache) SetDiskLimit(limit int64) {
 	c.disk = limit
 }
 
+func (c *recordingBuildCache) SkipTests(string, []string) {}
+
 func (c *recordingBuildCache) Close(ctx context.Context) error {
 	if ctx.Err() != nil {
 		c.record("close on a canceled context")

@@ -96,6 +96,11 @@ type TestArgs struct {
 	TestFlags      []string
 	MutationMemory int64
 	MutationDisk   int64
+	// BaselineRuns is how many times each package's tests run without any
+	// mutation before its mutants; below 1 is 1.
+	BaselineRuns int
+	// Flaky is what a run does with tests that fail in some baseline runs.
+	Flaky FlakyPolicy
 }
 
 // ViewArgs contains the arguments for viewing mutation test reports.
@@ -408,8 +413,9 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 		runCtx = ctx
 	}
 
+	checks := newTestChecks(args.baselinePolicy())
 	testing := time.Now()
-	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch)
+	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch, checks)
 
 	if reports == nil {
 		slog.Error("Failed to run mutation tests", "error", err)
@@ -419,6 +425,7 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 	run.reports = reports
 	run.spillErr = err
 	run.timing = collected.timing.timing
+	run.flaky = checks.skipped()
 	run.timing.Testing = time.Since(testing)
 	// The run was interrupted when it returns results on a canceled context.
 	run.interrupted = ctx.Err() != nil || err != nil
@@ -590,6 +597,7 @@ func (w *workflow) scoreRun(ctx context.Context, args TestArgs, sel Selection, r
 	// Equivalent: Tested is never negative, so > 0 is != 0.
 	score.CacheReset = sources.cacheReset && score.Tested > 0 //gooze:ignore comparison
 	score.Timing = run.timing
+	score.Flaky = run.flaky
 	score.Timing.Elapsed = time.Since(run.started)
 	score.ChangedTests = sel.Diff.ChangedTests()
 
@@ -1426,6 +1434,7 @@ func (w *workflow) testReports(
 	mutationTimeout time.Duration,
 	workspace WorkspaceMode,
 	watch *failFastWatch,
+	checks *testChecks,
 ) (pkg.FileSpill[m.Report], *collectorResult, error) {
 	reports, err := newReportSpill()
 	if err != nil {
@@ -1452,7 +1461,6 @@ func (w *workflow) testReports(
 
 	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, queues, results))
 
-	checks := newTestChecks()
 	for threadID := range effectiveThreads {
 		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, mutationTimeout, workspace, checks, watch, results))
 	}
