@@ -66,7 +66,12 @@ func runReportsHint(score domain.MutationScore) string {
 		thresholds = "Thresholds are not checked on a shard; gooze report merge checks them on all the results."
 	}
 
-	return joinLines(reports, thresholds)
+	reset := ""
+	if score.CacheReset {
+		reset = "Stored results used the cache key of another gooze version, so their mutants were tested again."
+	}
+
+	return joinLines(reset, reports, thresholds)
 }
 
 func scoreBreakdown(score domain.MutationScore) string {

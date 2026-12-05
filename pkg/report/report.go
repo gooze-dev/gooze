@@ -137,6 +137,9 @@ type Report struct {
 	// Scope is set when the run tested only part of the source (some lines,
 	// some functions or some mutagens); nil means it was tested in full.
 	Scope *Scope `yaml:"scope,omitempty"`
+	// CacheKey is the version of the cache key the result was stored with;
+	// 0 in reports written before gooze recorded it, which use version 2.
+	CacheKey int `yaml:"cache_key,omitempty"`
 }
 
 // Scope records how a run narrowed what it tested of a source.
@@ -184,14 +187,17 @@ type MutationResult struct {
 // counts Error and Timeout; IgnoredMutations counts Skipped. The Equivalent
 // mutations are apart from TotalMutations.
 type Index struct {
-	TotalMutations      int           `yaml:"total_mutations"`
-	KilledMutations     int           `yaml:"killed_mutations"`
-	SurvivedMutations   int           `yaml:"survived_mutations"`
-	FailedMutations     int           `yaml:"failed_mutations"`
-	IgnoredMutations    int           `yaml:"ignored_mutations"`
-	NotCoveredMutations int           `yaml:"not_covered_mutations"`
-	EquivalentMutations int           `yaml:"equivalent_mutations,omitempty"`
-	Result              []IndexResult `yaml:"result"`
+	TotalMutations      int `yaml:"total_mutations"`
+	KilledMutations     int `yaml:"killed_mutations"`
+	SurvivedMutations   int `yaml:"survived_mutations"`
+	FailedMutations     int `yaml:"failed_mutations"`
+	IgnoredMutations    int `yaml:"ignored_mutations"`
+	NotCoveredMutations int `yaml:"not_covered_mutations"`
+	EquivalentMutations int `yaml:"equivalent_mutations,omitempty"`
+	// StaleReports counts the reports stored with another cache key, whose
+	// sources the next run tests again.
+	StaleReports int           `yaml:"stale_reports,omitempty"`
+	Result       []IndexResult `yaml:"result"`
 }
 
 // IndexResult lists the report files of one source, identified by its hash.

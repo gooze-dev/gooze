@@ -1627,6 +1627,7 @@ func TestWorkflow_Test_CleansStaleReportsForTestedSources(t *testing.T) {
 	mockWorkspace.EXPECT().Run(mock.Anything, mutation).
 		Return(m.Result{mgen.Arithmetic: {{MutationID: "m2", Status: rpt.Killed}}}, nil)
 
+	mockReportStore.EXPECT().StaleCacheKey(ctx, m.Path("reports")).Return(false, nil)
 	mockReportStore.EXPECT().
 		CheckUpdates(ctx, m.Path("reports"), mock.MatchedBy(func(sources pkg.FileSpill[rpt.Source]) bool {
 			return assert.ObjectsAreEqual([]string{"a.go"}, spillKeys(sources))
@@ -1874,6 +1875,7 @@ func TestWorkflow_Test_ShardedRunRebuildsBaseIndexAfterCleaningDeleted(t *testin
 	mockReporter.EXPECT().DisplayMutationScore(ctx, mock.Anything).Return()
 
 	mockFSAdapter.EXPECT().Stream(ctx, mock.Anything).Return(streamSources(nil))
+	mockReportStore.EXPECT().StaleCacheKey(ctx, mock.Anything).Return(false, nil).Maybe()
 	mockReportStore.EXPECT().CheckUpdates(ctx, m.Path("reports"), mock.Anything, mock.Anything).Return(spillOf[rpt.Source](t), spillOf(t, gone), nil)
 	mockReportStore.EXPECT().CleanReports(ctx, m.Path("reports"), mock.Anything).Return(nil).Once()
 	mockReportStore.EXPECT().RegenerateIndex(ctx, m.Path("reports")).Return(nil).Once()
@@ -1923,7 +1925,16 @@ func TestWorkflow_Test_ErrorsAreReturned(t *testing.T) {
 
 	t.Run("check updates", func(t *testing.T) {
 		fs, store, reporter, mutagen := setup()
+		store.EXPECT().StaleCacheKey(ctx, mock.Anything).Return(false, nil).Maybe()
 		store.EXPECT().CheckUpdates(ctx, mock.Anything, mock.Anything, mock.Anything).Return(nil, nil, boom)
+
+		err := domain.NewWorkflow(fs, store, reporter, nil, mutagen).Test(ctx, cached)
+		require.ErrorIs(t, err, boom)
+	})
+
+	t.Run("cache key", func(t *testing.T) {
+		fs, store, reporter, mutagen := setup()
+		store.EXPECT().StaleCacheKey(ctx, mock.Anything).Return(false, boom)
 
 		err := domain.NewWorkflow(fs, store, reporter, nil, mutagen).Test(ctx, cached)
 		require.ErrorIs(t, err, boom)
@@ -1932,6 +1943,7 @@ func TestWorkflow_Test_ErrorsAreReturned(t *testing.T) {
 	t.Run("clean deleted", func(t *testing.T) {
 		fs, store, reporter, mutagen := setup()
 		gone := rpt.Source{Origin: &rpt.File{ShortPath: "gone.go", Hash: "g"}}
+		store.EXPECT().StaleCacheKey(ctx, mock.Anything).Return(false, nil).Maybe()
 		store.EXPECT().CheckUpdates(ctx, mock.Anything, mock.Anything, mock.Anything).Return(spillOf[rpt.Source](t), spillOf(t, gone), nil)
 		store.EXPECT().CleanReports(ctx, mock.Anything, mock.Anything).Return(boom)
 
@@ -2092,6 +2104,7 @@ func TestWorkflow_Test_ShardedRunWithoutDeletedSourcesLeavesBaseUntouched(t *tes
 	mockReporter.EXPECT().DisplayMutationScore(ctx, mock.Anything).Return()
 
 	mockFSAdapter.EXPECT().Stream(ctx, mock.Anything).Return(streamSources(nil))
+	mockReportStore.EXPECT().StaleCacheKey(ctx, mock.Anything).Return(false, nil).Maybe()
 	mockReportStore.EXPECT().CheckUpdates(ctx, m.Path("reports"), mock.Anything, mock.Anything).Return(spillOf[rpt.Source](t), spillOf[rpt.Source](t), nil)
 	mockReportStore.EXPECT().LoadSpillReports(ctx, m.Path("reports")).Return(spillOf[m.Report](t), nil).Once()
 	mockReportStore.EXPECT().CleanReports(ctx, shardDir, mock.Anything).Return(nil).Maybe()

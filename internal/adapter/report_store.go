@@ -2,6 +2,7 @@
 package adapter
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -255,6 +256,8 @@ type storedSourceState struct {
 	// partial is set when any stored report covers only some lines or
 	// functions of the source, so the rest were never tested.
 	partial bool
+	// stale is set when any stored report used another cache key.
+	stale bool
 }
 
 // partialScope reports whether scope leaves out lines or functions of its
@@ -481,7 +484,7 @@ func (rs *LocalReportStore) isSourceChanged(stored map[string]storedSourceState,
 		return true
 	}
 
-	if st.partial || rs.sourceHashChanged(st.source, current) {
+	if st.partial || st.stale || rs.sourceHashChanged(st.source, current) {
 		return true
 	}
 
@@ -518,6 +521,7 @@ func (rs *LocalReportStore) addStoredReport(state map[string]storedSourceState, 
 	// Keep the most recently seen Source metadata (hashes), but they should be consistent.
 	st.source = report.Source
 	st.partial = st.partial || partialScope(report.Scope)
+	st.stale = st.stale || staleKey(report)
 
 	for mt := range report.Result {
 		if existing, ok := st.mutator[mt.Name]; ok && existing != mt.Version {
@@ -590,24 +594,59 @@ func (rs *LocalReportStore) mutatorsChanged(stored map[string]int) bool {
 	return false
 }
 
+// CacheKeyVersion is the version of what a stored result's key covers: the
+// source, its tests and, since v1.8.0, the other sources of its package.
+// Bump it in a release that changes what the key covers or what a result
+// means, so results stored with an older key are tested again.
+const CacheKeyVersion = 2
+
+// legacyCacheKey is the version of reports that record none: v1.8.0's.
+const legacyCacheKey = 2
+
+// marshalReport writes a result tested now with CacheKeyVersion, and keeps
+// the version of a stored one, so a merge doesn't refresh a stale result.
 func (rs *LocalReportStore) marshalReport(report m.Report) ([]byte, error) {
 	return yaml.Marshal(rpt.Report{
-		Source: report.Source,
-		Result: encodeResult(report.Result),
-		Diff:   report.Diff,
-		Line:   report.Line,
-		Scope:  report.Scope,
+		Source:   report.Source,
+		Result:   encodeResult(report.Result),
+		Diff:     report.Diff,
+		Line:     report.Line,
+		Scope:    report.Scope,
+		CacheKey: cmp.Or(report.CacheKey, CacheKeyVersion),
 	})
 }
 
 func decodeReport(report rpt.Report) m.Report {
 	return m.Report{
-		Source: report.Source,
-		Result: decodeResult(report.Result),
-		Diff:   report.Diff,
-		Line:   report.Line,
-		Scope:  report.Scope,
+		Source:   report.Source,
+		Result:   decodeResult(report.Result),
+		Diff:     report.Diff,
+		Line:     report.Line,
+		Scope:    report.Scope,
+		CacheKey: cmp.Or(report.CacheKey, legacyCacheKey),
 	}
+}
+
+// StaleCacheKey reports whether the index in path counts reports stored with
+// another cache key. Without an index there are none.
+func (rs *LocalReportStore) StaleCacheKey(ctx context.Context, path m.Path) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	index, err := rpt.ReadIndex(string(path))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+
+	// Equivalent: a count is never below 0.
+	return index.StaleReports > 0, err //gooze:ignore comparison
+}
+
+// staleKey reports whether report was stored with another cache key: an
+// older one, or a newer one of a later gooze, whose key this one can't check.
+func staleKey(report m.Report) bool {
+	return report.CacheKey != CacheKeyVersion
 }
 
 func encodeResult(result m.Result) []rpt.Result {
@@ -707,6 +746,10 @@ func newIndexBuilder(rs *LocalReportStore) *indexBuilder {
 
 func (b *indexBuilder) add(report m.Report) {
 	b.count++
+
+	if staleKey(report) {
+		b.index.StaleReports++
+	}
 
 	sourceHex := b.rs.sourceHex(report.Source)
 	reportFile := b.rs.computeReportHash(report.Result) + ".yaml"

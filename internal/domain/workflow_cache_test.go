@@ -374,3 +374,37 @@ func TestWorkflow_Test_ScoresTheRunsTiming(t *testing.T) {
 	assert.GreaterOrEqual(t, timing.Elapsed, timing.Testing, "the run holds its test phase")
 	assert.GreaterOrEqual(t, timing.Testing, timing.TestTime, "one worker tests one mutant within the test phase")
 }
+
+func TestWorkflow_Test_ResultsOfAnOlderCacheKeyAreTestedAgain(t *testing.T) {
+	fx := newCacheFixture(t)
+	stale := m.Report{Source: fx.a, Result: m.Result{mgen.Arithmetic: {{MutationID: "a-4", Status: rpt.Killed}}}, CacheKey: adapter.CacheKeyVersion - 1}
+	writeReports(t, fx.reports, stale)
+
+	var (
+		score      domain.MutationScore
+		estimation domain.Estimation
+	)
+
+	mutations := map[string][]m.Mutation{"a.go": {{ID: "a-1", Source: fx.a, Type: mgen.Arithmetic}}}
+	wf := cachedRunWorkflow(t, []rpt.Source{fx.a}, mutations, &score, &estimation)
+	require.NoError(t, wf.Test(context.Background(), cachedTestArgs(fx.reports)))
+
+	assert.Zero(t, score.Cached)
+	assert.Equal(t, 1, score.Tested)
+	assert.True(t, score.CacheReset)
+}
+
+func TestWorkflow_Test_ReportsWithoutACacheKeyStayCached(t *testing.T) {
+	fx := newCacheFixture(t)
+
+	var (
+		score      domain.MutationScore
+		estimation domain.Estimation
+	)
+
+	wf := cachedRunWorkflow(t, []rpt.Source{fx.a}, nil, &score, &estimation)
+	require.NoError(t, wf.Test(context.Background(), cachedTestArgs(fx.reports)))
+
+	assert.Equal(t, 3, score.Cached)
+	assert.False(t, score.CacheReset)
+}
