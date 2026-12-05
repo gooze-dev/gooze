@@ -1760,12 +1760,8 @@ func (w *workflow) runMutation(
 	if checks.overlay && mutation.Source.Origin != nil && mutation.Source.Test != nil {
 		// Overlay tests share their package's working directory.
 		check := checks.entry(packageDir(mutation))
-		select {
-		case check.overlay <- struct{}{}:
-			defer func() { <-check.overlay }()
-		case <-ctx.Done():
-			// Cancellation is handled below, even if the slot was also ready.
-		}
+		check.overlay.Lock()
+		defer check.overlay.Unlock()
 	}
 
 	if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {

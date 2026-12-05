@@ -101,7 +101,7 @@ type testCheck struct {
 	// baseline is how long the package's tests took without a mutation, the
 	// slowest of the baseline runs.
 	baseline time.Duration
-	overlay  chan struct{}
+	overlay  sync.Mutex
 }
 
 func newTestChecks(policy baselinePolicy, selection TestSelection, workspace WorkspaceMode) *testChecks {
@@ -160,10 +160,6 @@ func (c *testChecks) entry(dir string) *testCheck {
 	entry, ok := c.pkgs[dir]
 	if !ok {
 		entry = &testCheck{}
-		if c.overlay {
-			entry.overlay = make(chan struct{}, 1)
-		}
-
 		c.pkgs[dir] = entry
 	}
 
