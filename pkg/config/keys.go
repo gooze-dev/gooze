@@ -20,6 +20,7 @@ const (
 	KeyRunGoCache                  = "run.go_cache"
 	KeyRunGoCacheSize              = "run.go_cache_size"
 	KeyRunGoCachePrewarm           = "run.go_cache_prewarm"
+	KeyRunTestSelection            = "run.test_selection"
 	KeyRunTestFlags                = "run.test_flags"
 	KeyMutagenComparisonEnumBounds = "mutagen.comparison.enum_bounds"
 	KeyAridEnabled                 = "arid.enabled"

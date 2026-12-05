@@ -148,6 +148,10 @@ func runField() Field {
 			Doc: "Build each package's tests once in GOCACHE before its mutants, so their dependencies are cached there. Only with go_cache: isolated.",
 		},
 		{
+			Name: "test_selection", Kind: KindEnum, Default: "package", Enum: []string{"package", "covering"},
+			Doc: "Which tests run against a mutant: package runs every test of its package; covering runs only those that cover its line, mapped once per package by running each test with a coverage profile, and a line no test covers makes the mutant not covered.",
+		},
+		{
 			Name: "test_flags", Kind: KindStringList, Default: []string{},
 			Doc: "Extra go test flags for the tests of every mutant, e.g. -short, -race, -tags=integration or -skip=TestSlow; values after =. Not -json, -count, -vet, -overlay, -c or -o, which gooze sets itself.",
 		},

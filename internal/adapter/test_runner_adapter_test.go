@@ -524,3 +524,32 @@ func TestSpawner(t *testing.T) {
 	require.NoFileExists(t, filepath.Join("/proc", string(pid), "stat"), "the process the test left is neither running nor a zombie")
 	require.NoFileExists(t, survivedFile, "it was killed, not waited for")
 }
+
+func TestParseCoverProfile(t *testing.T) {
+	profile := "mode: set\n" +
+		"example.com/p/a.go:3.20,5.2 1 1\n" +
+		"example.com/p/a.go:7.10,7.30 1 0\n" +
+		"example.com/p/sub/b.go:2.1,3.2 1 1\n"
+
+	assert.Equal(t, map[string][][2]int{"a.go": {{3, 5}}, "b.go": {{2, 3}}}, parseCoverProfile(profile))
+}
+
+func TestParseTestList(t *testing.T) {
+	out := "TestA\nTestB\nExampleC\nBenchmarkD\nFuzzE\nok  \texample.com/p\t0.002s\n"
+
+	assert.Equal(t, []string{"TestA", "TestB", "ExampleC", "FuzzE"}, parseTestList(out))
+}
+
+func TestLocalTestRunnerAdapter_TestCoverage(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/p\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p.go"), []byte("package p\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Sub(a, b int) int {\n\treturn a - b\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p_test.go"), []byte("package p\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal()\n\t}\n}\n\nfunc TestSub(t *testing.T) {\n\tif Sub(3, 2) != 1 {\n\t\tt.Fatal()\n\t}\n}\n"), 0o600))
+
+	coverage, err := NewLocalTestRunnerAdapter().TestCoverage(context.Background(), dir, filepath.Join(dir, "p_test.go"))
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"TestAdd"}, coverage.TestsAt("p.go", 4))
+	assert.Equal(t, []string{"TestSub"}, coverage.TestsAt("p.go", 8))
+	assert.Empty(t, coverage.TestsAt("p.go", 1))
+}

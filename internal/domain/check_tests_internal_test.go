@@ -31,7 +31,7 @@ func TestPackageOf(t *testing.T) {
 }
 
 func TestTestChecks_RunOncePerPackage(t *testing.T) {
-	checks := newTestChecks()
+	checks := newTestChecks(TestSelectionPackage)
 	failure := errors.New("tests fail")
 	calls := 0
 

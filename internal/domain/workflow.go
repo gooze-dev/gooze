@@ -96,6 +96,8 @@ type TestArgs struct {
 	TestFlags      []string
 	MutationMemory int64
 	MutationDisk   int64
+	// TestSelection is which tests run against a mutant.
+	TestSelection TestSelection
 }
 
 // ViewArgs contains the arguments for viewing mutation test reports.
@@ -409,7 +411,7 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 	}
 
 	testing := time.Now()
-	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch)
+	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch, newTestChecks(args.TestSelection))
 
 	if reports == nil {
 		slog.Error("Failed to run mutation tests", "error", err)
@@ -1426,6 +1428,7 @@ func (w *workflow) testReports(
 	mutationTimeout time.Duration,
 	workspace WorkspaceMode,
 	watch *failFastWatch,
+	checks *testChecks,
 ) (pkg.FileSpill[m.Report], *collectorResult, error) {
 	reports, err := newReportSpill()
 	if err != nil {
@@ -1452,7 +1455,6 @@ func (w *workflow) testReports(
 
 	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, queues, results))
 
-	checks := newTestChecks()
 	for threadID := range effectiveThreads {
 		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, mutationTimeout, workspace, checks, watch, results))
 	}
@@ -1732,6 +1734,13 @@ func (w *workflow) runMutation(
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, err: err}
+	}
+
+	ctx, covered := checks.selectTests(ctx, ws, mutation)
+	if !covered {
+		mutation.MutatedCode = nil
+
+		return mutationOutcome{mutation: mutation, result: resultForStatus(mutation, rpt.NotCovered)}
 	}
 
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)

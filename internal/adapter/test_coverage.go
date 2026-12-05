@@ -1,0 +1,122 @@
+package adapter
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"gooze.dev/pkg/gooze/internal/domain"
+)
+
+var _ domain.TestCoverageMapper = (*LocalTestRunnerAdapter)(nil)
+
+var _ domain.TestSelectingRunner = (*LocalTestRunnerAdapter)(nil)
+
+// testName matches the names go test -list prints for what -run selects.
+var testName = regexp.MustCompile(`^(Test|Example|Fuzz)\w*$`)
+
+// TestCoverage lists the tests of testFile's package and runs each on its own
+// with a coverage profile, under the adapter's flags.
+func (a *LocalTestRunnerAdapter) TestCoverage(ctx context.Context, workDir, testFile string) (*domain.TestCoverage, error) {
+	out, err := a.runGoTest(ctx, workDir, testFile, "", append(cloneFlags(a.flags), "-list", "."))
+	if err != nil {
+		return nil, fmt.Errorf("list tests: %w: %s", err, out)
+	}
+
+	dir, err := os.MkdirTemp("", "gooze-cover-")
+	if err != nil {
+		return nil, err
+	}
+
+	defer os.RemoveAll(dir) //nolint:errcheck // best effort cleanup.
+
+	coverage := domain.NewTestCoverage()
+
+	for i, test := range parseTestList(out) {
+		profile := filepath.Join(dir, strconv.Itoa(i)+".out")
+		flags := append(cloneFlags(a.flags), "-run", "^"+regexp.QuoteMeta(test)+"$", "-covermode=set", "-coverprofile="+profile)
+		// A failing test still covers lines; its profile counts them.
+		_, _ = a.runGoTest(ctx, workDir, testFile, "", flags)
+
+		data, err := os.ReadFile(profile) //nolint:gosec // a profile in the run's own temp dir.
+		if err != nil {
+			continue
+		}
+
+		for file, ranges := range parseCoverProfile(string(data)) {
+			for _, lines := range ranges {
+				coverage.Add(test, file, lines[0], lines[1])
+			}
+		}
+	}
+
+	return coverage, ctx.Err()
+}
+
+// RunSelectedTests is RunMutantTest that runs only tests.
+func (a *LocalTestRunnerAdapter) RunSelectedTests(ctx context.Context, workDir, testFile, overlay string, tests []string) (string, error) {
+	quoted := make([]string, len(tests))
+	for i, test := range tests {
+		quoted[i] = regexp.QuoteMeta(test)
+	}
+
+	flags := append([]string{"-failfast", "-run", "^(" + strings.Join(quoted, "|") + ")$"}, a.flags...)
+
+	return a.runGoTest(ctx, workDir, testFile, overlay, flags)
+}
+
+// cloneFlags returns a copy of flags to append to.
+func cloneFlags(flags []string) []string {
+	return append([]string(nil), flags...)
+}
+
+// parseTestList returns the names go test -list printed in out.
+func parseTestList(out string) []string {
+	var tests []string
+
+	for line := range strings.Lines(out) {
+		if name := strings.TrimSpace(line); testName.MatchString(name) {
+			tests = append(tests, name)
+		}
+	}
+
+	return tests
+}
+
+// parseCoverProfile returns the line ranges of the blocks a coverage profile
+// counts as run, by file name.
+func parseCoverProfile(profile string) map[string][][2]int {
+	covered := map[string][][2]int{}
+
+	for line := range strings.Lines(profile) {
+		// file:startLine.startCol,endLine.endCol statements count
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[2] == "0" {
+			continue
+		}
+
+		file, span, ok := strings.Cut(fields[0], ":")
+		start, end, ok2 := strings.Cut(span, ",")
+
+		if !ok || !ok2 {
+			continue
+		}
+
+		startLine, err1 := strconv.Atoi(strings.Split(start, ".")[0])
+		endLine, err2 := strconv.Atoi(strings.Split(end, ".")[0])
+
+		if err1 != nil || err2 != nil {
+			continue
+		}
+
+		name := path.Base(filepath.ToSlash(file))
+		covered[name] = append(covered[name], [2]int{startLine, endLine})
+	}
+
+	return covered
+}

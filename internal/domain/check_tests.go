@@ -62,6 +62,15 @@ func (e *FailingTestsError) Error() string {
 type testChecks struct {
 	mu   sync.Mutex
 	pkgs map[string]*testCheck
+	// covering runs only the tests that cover a mutant's line, mapped once
+	// per package in coverage.
+	covering bool
+	coverage map[string]*packageCoverage
+}
+
+type packageCoverage struct {
+	once     sync.Once
+	coverage *TestCoverage
 }
 
 type testCheck struct {
@@ -69,8 +78,8 @@ type testCheck struct {
 	err  error
 }
 
-func newTestChecks() *testChecks {
-	return &testChecks{pkgs: map[string]*testCheck{}}
+func newTestChecks(selection TestSelection) *testChecks {
+	return &testChecks{pkgs: map[string]*testCheck{}, covering: selection == TestSelectionCovering, coverage: map[string]*packageCoverage{}}
 }
 
 // check returns the error of run for the package in dir, calling run only for
