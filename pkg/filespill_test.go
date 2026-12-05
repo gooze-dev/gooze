@@ -808,6 +808,12 @@ func TestFileSpill_CloseReportsRemoveError(t *testing.T) {
 func TestPublicPackages_ImportOnlyStandardLibraryAndYAML(t *testing.T) {
 	list := func(args ...string) []string {
 		out, err := exec.CommandContext(t.Context(), "go", append([]string{"list"}, args...)...).Output()
+
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			t.Fatalf("go list: %v\n%s", err, exit.Stderr)
+		}
+
 		require.NoError(t, err)
 
 		return strings.Fields(string(out))
