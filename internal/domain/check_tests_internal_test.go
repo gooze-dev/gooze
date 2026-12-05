@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,4 +50,49 @@ func TestUntestedPackages_NoneIsNil(t *testing.T) {
 	var untested untestedPackages
 
 	assert.NoError(t, untested.err())
+}
+
+func TestUntestedPackages_AdviceFitsEachCause(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  FailingTestsError
+		want string
+	}{
+		"failing": {
+			FailingTestsError{Package: "./a"},
+			"Fix these tests (go test should pass), then run gooze again.",
+		},
+		"timeout": {
+			FailingTestsError{Package: "./a", TimedOut: true},
+			"Raise run.mutation_timeout, or speed these tests up, then run gooze again.",
+		},
+		"memory": {
+			FailingTestsError{Package: "./a", OverMemory: true, TimedOut: true},
+			"Raise run.mutation_memory in gooze.yaml (0 is no limit), then run gooze again.",
+		},
+		"disk": {
+			FailingTestsError{Package: "./a", OverDisk: true, TimedOut: true},
+			"Raise run.mutation_disk in gooze.yaml (0 is no limit), then run gooze again.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var untested untestedPackages
+
+			untested.add(&tc.err)
+
+			assert.True(t, strings.HasSuffix(untested.err().Error(), "\n\n"+tc.want), untested.err().Error())
+		})
+	}
+}
+
+func TestUntestedPackages_AdviceForEveryCauseOnce(t *testing.T) {
+	var untested untestedPackages
+
+	untested.add(&FailingTestsError{Package: "./a", OverMemory: true})
+	untested.add(&FailingTestsError{Package: "./b"})
+	untested.add(&FailingTestsError{Package: "./c", OverMemory: true})
+
+	assert.True(t, strings.HasSuffix(untested.err().Error(), `
+
+Raise run.mutation_memory in gooze.yaml (0 is no limit), then run gooze again.
+Fix these tests (go test should pass), then run gooze again.`), untested.err().Error())
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -139,6 +140,21 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 	})
 }
 
+// advice tells what to change so the package's mutants are tested: the
+// limit the tests outgrew, or the tests themselves.
+func (e *FailingTestsError) advice() string {
+	switch {
+	case e.OverMemory:
+		return "Raise run.mutation_memory in gooze.yaml (0 is no limit), then run gooze again."
+	case e.OverDisk:
+		return "Raise run.mutation_disk in gooze.yaml (0 is no limit), then run gooze again."
+	case e.TimedOut:
+		return "Raise run.mutation_timeout, or speed these tests up, then run gooze again."
+	default:
+		return "Fix these tests (go test should pass), then run gooze again."
+	}
+}
+
 func (e *FailingTestsError) timedOut() bool {
 	return e.TimedOut && !e.OverMemory && !e.OverDisk
 }
@@ -189,6 +205,8 @@ func (u *untestedPackages) err() error {
 	fmt.Fprintf(&b, "tests fail without any mutation in %s, so %s were not tested:",
 		plural(len(u.order), "package", "packages"), plural(mutants, "mutant", "mutants"))
 
+	var advice []string
+
 	for _, name := range u.order {
 		pkg := u.byPkg[name]
 		fmt.Fprintf(&b, "\n\n%s (%s)", pkg.err.Error(), plural(pkg.mutants, "mutant", "mutants"))
@@ -196,9 +214,13 @@ func (u *untestedPackages) err() error {
 		for _, line := range lastLines(pkg.err.Output, failingOutputLines) {
 			b.WriteString("\n    " + line)
 		}
+
+		if !slices.Contains(advice, pkg.err.advice()) {
+			advice = append(advice, pkg.err.advice())
+		}
 	}
 
-	b.WriteString("\n\nFix these tests (go test should pass), then run gooze again.")
+	b.WriteString("\n\n" + strings.Join(advice, "\n"))
 
 	return WithExitCode(m.ExitTestsFail, fmt.Errorf("%s", b.String()))
 }

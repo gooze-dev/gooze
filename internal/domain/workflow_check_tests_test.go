@@ -171,7 +171,8 @@ tests of ./flaky don't finish within the mutation timeout without any mutation (
     === RUN   TestNet
     === RUN   TestNet/connect
 
-Fix these tests (go test should pass), then run gooze again.`, err.Error())
+Fix these tests (go test should pass), then run gooze again.
+Raise run.mutation_timeout, or speed these tests up, then run gooze again.`, err.Error())
 	assert.Equal(t, []string{"ok/min.go"}, saved)
 	require.Len(t, checks, 6, "each package should report one start and one finish")
 	assert.True(t, checks[1].Done)
