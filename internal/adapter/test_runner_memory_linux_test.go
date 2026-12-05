@@ -162,3 +162,40 @@ func TestTotalMemory_IsMemTotal(t *testing.T) {
 	require.Positive(t, kib)
 	assert.Equal(t, kib<<10, totalMemory())
 }
+
+func TestCgroupMemoryLimit(t *testing.T) {
+	write := func(t *testing.T, dir, name, content string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  int64
+	}{
+		"none":         {nil, 0},
+		"v2 limit":     {map[string]string{"memory.max": "7516192768\n"}, 7516192768},
+		"v2 unlimited": {map[string]string{"memory.max": "max\n"}, 0},
+		"v1 limit":     {map[string]string{"memory/memory.limit_in_bytes": "2147483648\n"}, 2147483648},
+		"v1 unlimited": {map[string]string{"memory/memory.limit_in_bytes": "9223372036854771712\n"}, 9223372036854771712},
+		"v2 before v1": {map[string]string{"memory.max": "1024\n", "memory/memory.limit_in_bytes": "2048\n"}, 1024},
+		"not a number": {map[string]string{"memory.max": "lots\n"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for file, content := range tc.files {
+				write(t, dir, file, content)
+			}
+
+			assert.Equal(t, tc.want, cgroupMemoryLimit(dir))
+		})
+	}
+}
+
+func TestMemoryOf(t *testing.T) {
+	assert.Equal(t, int64(100), memoryOf(100, 0), "no cgroup limit")
+	assert.Equal(t, int64(40), memoryOf(100, 40), "a container's limit")
+	assert.Equal(t, int64(1), memoryOf(100, 1))
+	assert.Equal(t, int64(100), memoryOf(100, 9223372036854771712), "a cgroup v1 without a limit")
+}

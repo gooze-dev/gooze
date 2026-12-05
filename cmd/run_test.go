@@ -784,7 +784,7 @@ func TestRunCmd_HelpShowsSchemaDefaults(t *testing.T) {
 	assert.Regexp(t, `--parallel int\s+number of parallel workers for mutation testing \(default 1\)`, output.String())
 	assert.Regexp(t, `--mutation-timeout int\s+timeout duration for testing a mutation in seconds \(default 120\)`, output.String())
 	assert.Regexp(t, `--mutation-disk int\s+disk space limit of a mutation's tests in MiB, for their temp files and their build; 0, the default, is no limit\n`, output.String())
-	assert.Regexp(t, `--mutation-memory int\s+memory limit of a mutation's tests in MiB, all their processes together; 0, the default, is no limit \(linux only\)\n`, output.String())
+	assert.Regexp(t, `--mutation-memory int\s+memory limit of a mutation's tests in MiB, all their processes together; 0, the default, stops them at half of the memory of the machine or container \(linux only\)\n`, output.String())
 	assert.Regexp(t, `--workspace string\s+how mutants are built: .*\(default "overlay"\)`, output.String())
 	assert.Regexp(t, `--output string\s+output directory for mutation testing reports \(default "\.gooze-reports"\)`, output.String())
 	assert.NotContains(t, output.String(), "env.out")
