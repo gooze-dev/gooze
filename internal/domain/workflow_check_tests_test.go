@@ -347,6 +347,43 @@ func TestWorkflow_Test_FlakyBaseline(t *testing.T) {
 		assert.Equal(t, []domain.FlakyTests{{Package: "./flaky", Tests: []string{"TestNet"}, Failed: 1, Runs: 3}}, reporter.score.Flaky)
 	})
 
+	t.Run("fail keeps the tests, with a test command too", func(t *testing.T) {
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(flaky).Once()
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Once()
+
+		skips := &skipRecorder{skipped: map[string][]string{}}
+		err, _, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{BaselineRuns: 2, Flaky: domain.FlakyFail}, domain.WithTestFlags(skips))
+
+		require.Error(t, err)
+		assert.Empty(t, skips.skipped)
+	})
+
+	t.Run("skip without a test name fails", func(t *testing.T) {
+		panicking := &domain.FailingTestsError{Package: "./flaky", Output: "panic: boom\nFAIL\n"}
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(panicking).Once()
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Once()
+
+		skips := &skipRecorder{skipped: map[string][]string{}}
+		err, _, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{BaselineRuns: 2, Flaky: domain.FlakySkip}, domain.WithTestFlags(skips))
+
+		require.ErrorContains(t, err, "fail in 1 of 2 runs")
+		assert.Empty(t, skips.skipped)
+	})
+
+	t.Run("skip with a steady baseline skips nothing", func(t *testing.T) {
+		ws := newCheckingWorkspace(t)
+		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Twice()
+		ws.MockWorkspace.EXPECT().Run(mock.Anything, mutation).Return(killedResult(mutation), nil).Once()
+
+		skips := &skipRecorder{skipped: map[string][]string{}}
+		err, _, _ := runChecked(t, ctx, ws, []m.Mutation{mutation}, domain.TestArgs{BaselineRuns: 2, Flaky: domain.FlakySkip}, domain.WithTestFlags(skips))
+
+		require.NoError(t, err)
+		assert.Empty(t, skips.skipped)
+	})
+
 	t.Run("one run by default", func(t *testing.T) {
 		ws := newCheckingWorkspace(t)
 		ws.MockTestChecker.EXPECT().CheckTests(mock.Anything, mutation).Return(nil).Once()

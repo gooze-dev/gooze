@@ -94,22 +94,17 @@ func (a *LocalTestRunnerAdapter) skipFlags(workDir, testFile string, flags []str
 	}
 
 	pattern := "^(" + strings.Join(quoted, "|") + ")$"
-	kept := make([]string, 0, len(flags)+2)
 
-	for i := 0; i < len(flags); i++ {
-		if value, ok := strings.CutPrefix(flags[i], "-skip="); ok {
+	// The project's flags give values after =, so its -skip is -skip=value.
+	var kept []string
+
+	for _, flag := range flags {
+		if value, ok := strings.CutPrefix(flag, "-skip="); ok {
 			pattern = "(" + value + ")|" + pattern
 			continue
 		}
 
-		if flags[i] == "-skip" && i+1 < len(flags) {
-			pattern = "(" + flags[i+1] + ")|" + pattern
-			i++
-
-			continue
-		}
-
-		kept = append(kept, flags[i])
+		kept = append(kept, flag)
 	}
 
 	return append(kept, "-skip", pattern)
