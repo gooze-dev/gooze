@@ -219,6 +219,10 @@ func (s *SimpleUI) DisplayMutationScore(ctx context.Context, score domain.Mutati
 	if hint := runReportsHint(score); hint != "" {
 		s.printf("%s\n", hint)
 	}
+
+	if timing := formatRunTiming(score.Timing); timing != "" {
+		s.printf("%s\n", timing)
+	}
 }
 
 // WriteReportSummary writes the text of a per-file summary to out.

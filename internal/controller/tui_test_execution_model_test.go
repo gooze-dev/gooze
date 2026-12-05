@@ -694,6 +694,11 @@ func TestTestExecutionModel_ViewResultsGolden(t *testing.T) {
 	noHint = noHint.handleHeaderMsg(mutationScoreMsg{score: domain.MutationScore{Killed: 1, Survived: 1}})
 	assertGolden(t, "results_scored_no_hint", noHint.View())
 
+	timed := finishedModel(70, 22)
+	timing := domain.RunTiming{Elapsed: 3 * time.Second, Testing: 2 * time.Second, TestTime: time.Second, Tested: 2, SlowestPackage: ".", SlowestPackageTime: time.Second}
+	timed = timed.handleHeaderMsg(mutationScoreMsg{score: domain.MutationScore{Killed: 1, Survived: 1, ReportsDir: ".gooze-reports/run", Timing: timing}})
+	assertGolden(t, "results_scored_timing", timed.View())
+
 	unscored := finishedModel(70, 22)
 	unscored.mutationScore = domain.MutationScore{ReportsDir: ".gooze-reports/run"}
 	assertGolden(t, "results_unscored_with_dir", unscored.View())

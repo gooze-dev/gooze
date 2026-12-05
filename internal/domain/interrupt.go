@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"time"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	pkg "gooze.dev/pkg/gooze/pkg"
@@ -26,6 +27,8 @@ type testedRun struct {
 	stored      pkg.FileSpill[m.Report]   // the stored reports before the run, or nil
 	cached      pkg.FileSpill[m.Report]   // a narrowed run's cached results, or nil
 	resumed     resumedFiles
+	started     time.Time // when the run started
+	timing      RunTiming // where the time of the tested mutants went
 }
 
 // partial reports whether the run left mutants untested.

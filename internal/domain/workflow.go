@@ -293,6 +293,8 @@ func (w *workflow) Estimate(ctx context.Context, args EstimateArgs) error {
 }
 
 func (w *workflow) Test(ctx context.Context, args TestArgs) error {
+	started := time.Now()
+
 	return w.withTestUI(ctx, func() error {
 		slog.Info("Starting mutation testing", "threads", args.Threads, "shardIndex", args.ShardIndex, "totalShardCount", args.TotalShardCount, "testFlags", args.TestFlags)
 
@@ -330,14 +332,14 @@ func (w *workflow) Test(ctx context.Context, args TestArgs) error {
 			return err
 		}
 
-		return w.testAndFinalize(ctx, args, sel, reportsDir, sources)
+		return w.testAndFinalize(ctx, args, sel, reportsDir, sources, started)
 	})
 }
 
 // testAndFinalize tests the mutations of the changed sources and saves and
 // scores the results. An interrupted run saves the results of the mutants it
 // finished and returns the interruption.
-func (w *workflow) testAndFinalize(ctx context.Context, args TestArgs, sel Selection, reportsDir m.Path, sources sourceSet) error {
+func (w *workflow) testAndFinalize(ctx context.Context, args TestArgs, sel Selection, reportsDir m.Path, sources sourceSet, started time.Time) error {
 	stored, err := w.storedReports(ctx, args, sel, sources)
 	if err != nil {
 		return err
@@ -371,7 +373,7 @@ func (w *workflow) testAndFinalize(ctx context.Context, args TestArgs, sel Selec
 
 	w.progress.DisplayUpcomingTestsInfo(ctx, total)
 
-	run := testedRun{mutations: mutations, planned: total, stored: stored, cached: cached, resumed: resumed}
+	run := testedRun{mutations: mutations, planned: total, stored: stored, cached: cached, resumed: resumed, started: started}
 
 	untested, err := w.testMutations(ctx, args, sel, sources, &run)
 	if err != nil {
@@ -406,7 +408,9 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 		runCtx = ctx
 	}
 
-	reports, untested, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch)
+	testing := time.Now()
+	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch)
+
 	if reports == nil {
 		slog.Error("Failed to run mutation tests", "error", err)
 		return nil, fmt.Errorf("run mutation tests: %w", err)
@@ -414,6 +418,8 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 
 	run.reports = reports
 	run.spillErr = err
+	run.timing = collected.timing.timing
+	run.timing.Testing = time.Since(testing)
 	// The run was interrupted when it returns results on a canceled context.
 	run.interrupted = ctx.Err() != nil || err != nil
 
@@ -422,7 +428,7 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 		run.stop = context.Cause(runCtx)
 	}
 
-	return untested, nil
+	return &collected.untested, nil
 }
 
 // untestedErr returns the error a run ends with: failing tests outrank a
@@ -580,6 +586,8 @@ func (w *workflow) scoreRun(ctx context.Context, args TestArgs, sel Selection, r
 	}
 
 	score = score.timeoutsKilled(args.Thresholds.TimeoutsKilled)
+	score.Timing = run.timing
+	score.Timing.Elapsed = time.Since(run.started)
 	score.ChangedTests = sel.Diff.ChangedTests()
 
 	score.ThresholdsSkipped = args.Thresholds.Set() && args.Sharded()
@@ -1361,6 +1369,8 @@ type mutationOutcome struct {
 	mutation m.Mutation
 	result   m.Result
 	err      error
+	// elapsed is how long the mutant's tests took.
+	elapsed time.Duration
 	// dropped is set for a mutant the run was interrupted in: its result is
 	// not known.
 	dropped bool
@@ -1400,7 +1410,7 @@ func (w *workflow) testReports(
 	mutationTimeout time.Duration,
 	workspace WorkspaceMode,
 	watch *failFastWatch,
-) (pkg.FileSpill[m.Report], *untestedPackages, error) {
+) (pkg.FileSpill[m.Report], *collectorResult, error) {
 	reports, err := newReportSpill()
 	if err != nil {
 		slog.Error("failed to create reports filespill", "error", err)
@@ -1437,7 +1447,7 @@ func (w *workflow) testReports(
 
 	outcome := <-collected
 	if outcome.spillErr != nil {
-		return reports, &outcome.untested, outcome.spillErr
+		return reports, &outcome, outcome.spillErr
 	}
 
 	if err := runError(ctx, runErr, outcome); err != nil {
@@ -1445,7 +1455,7 @@ func (w *workflow) testReports(
 		return nil, nil, err
 	}
 
-	return reports, &outcome.untested, nil
+	return reports, &outcome, nil
 }
 
 // runError returns the run's error. An interrupted run has none, so that the
@@ -1486,6 +1496,7 @@ type collectorResult struct {
 	errs     []error
 	spillErr error
 	untested untestedPackages
+	timing   timingTally
 }
 
 // collectResults drains the results channel until it is closed, spilling a
@@ -1526,6 +1537,7 @@ func (w *workflow) collectResults(
 			continue
 		}
 
+		collected.timing.add(packageOf(outcome.mutation.Source.Key()), outcome.elapsed, timedOut(outcome.result))
 		w.progress.DisplayCompletedTestInfo(ctx, outcome.mutation, outcome.result)
 	}
 
@@ -1670,7 +1682,9 @@ func (w *workflow) consumeMutations(
 				continue
 			}
 
+			started := time.Now()
 			outcome := w.runMutation(ctx, ws, checks, mutation, threadID, mutationTimeout)
+			outcome.elapsed = time.Since(started)
 			// Recorded before the next mutation, so a stop starts no other test.
 			if outcome.result != nil {
 				watch.record(outcome.mutation, outcome.result)

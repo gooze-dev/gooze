@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"gooze.dev/pkg/gooze/internal/domain"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
@@ -185,4 +186,39 @@ func noMutations(score domain.MutationScore) string {
 	default:
 		return "no mutations"
 	}
+}
+
+// formatRunTiming tells where a run's time went, or returns "" when it tested
+// no mutant.
+func formatRunTiming(timing domain.RunTiming) string {
+	// Equivalent: Tested is never negative.
+	if timing.Tested == 0 { //gooze:ignore comparison
+		return ""
+	}
+
+	text := fmt.Sprintf("Time: %s, testing mutants %s: %s of tests per mutant",
+		roundDuration(timing.Elapsed), roundDuration(timing.Testing), roundDuration(timing.TestTime/time.Duration(timing.Tested)))
+
+	// Equivalent: Timeouts is never negative, and 1 is the only count of
+	// timeouts at or below 1 here.
+	if timing.Timeouts > 0 { //gooze:ignore comparison
+		noun := "timeouts"
+		if timing.Timeouts == 1 { //gooze:ignore comparison
+			noun = "timeout"
+		}
+
+		text += fmt.Sprintf(", %s in %d %s", roundDuration(timing.TimeoutTime), timing.Timeouts, noun)
+	}
+
+	return text + fmt.Sprintf("; slowest package %s (%s of tests)", timing.SlowestPackage, roundDuration(timing.SlowestPackageTime))
+}
+
+// roundDuration rounds d to whole seconds from 10s on, else to hundredths.
+func roundDuration(d time.Duration) string {
+	// Equivalent: 10s reads "10s" either way.
+	if d >= 10*time.Second { //gooze:ignore comparison
+		return d.Round(time.Second).String()
+	}
+
+	return fmt.Sprintf("%.2gs", d.Seconds())
 }

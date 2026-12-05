@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gooze.dev/pkg/gooze/internal/domain"
@@ -262,6 +263,22 @@ func TestSimpleUI_DisplayMutationScore_NoHintPrintsOnlyTheScore(t *testing.T) {
 	NewSimpleUI(cmd).DisplayMutationScore(context.Background(), domain.MutationScore{})
 
 	if want := "Mutation score: 100.00% (no mutations)\n"; buf.String() != want {
+		t.Fatalf("output = %q, want %q", buf.String(), want)
+	}
+}
+
+func TestSimpleUI_DisplayMutationScore_PrintsTheTiming(t *testing.T) {
+	var buf bytes.Buffer
+
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+
+	timing := domain.RunTiming{Elapsed: 3 * time.Second, Testing: 2 * time.Second, TestTime: time.Second, Tested: 1, SlowestPackage: ".", SlowestPackageTime: time.Second}
+	NewSimpleUI(cmd).DisplayMutationScore(context.Background(), domain.MutationScore{Summary: rpt.Summary{Total: 1, Killed: 1}, Tested: 1, Timing: timing})
+
+	want := "Mutation score: 100.00% (1 killed, 0 survived; 0 cached, 1 tested)\n" +
+		"Time: 3s, testing mutants 2s: 1s of tests per mutant; slowest package . (1s of tests)\n"
+	if buf.String() != want {
 		t.Fatalf("output = %q, want %q", buf.String(), want)
 	}
 }

@@ -441,6 +441,10 @@ func (m testExecutionModel) viewResults() string {
 		summaryText += "\n" + hint
 	}
 
+	if timing := formatRunTiming(m.mutationScore.Timing); m.mutationScoreSet && timing != "" {
+		summaryText += "\n" + timing
+	}
+
 	summary := summaryStyle.Render(summaryText)
 
 	// 3. Results table with list
