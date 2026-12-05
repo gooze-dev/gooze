@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -131,4 +132,33 @@ func TestWatchGroupMemory_LeavesTheGroupAtOrUnderTheLimit(t *testing.T) {
 			require.True(t, alive(child))
 		})
 	}
+}
+
+func TestSetMemoryLimit_NoLimitStillStopsARunawayMutant(t *testing.T) {
+	total := totalMemory()
+	require.Positive(t, total)
+
+	a := NewLocalTestRunnerAdapter()
+	a.SetMemoryLimit(0)
+	assert.Equal(t, total/2, a.memoryLimit, "half of the machine's memory")
+
+	a.SetMemoryLimit(512 << 20)
+	assert.Equal(t, int64(512<<20), a.memoryLimit)
+}
+
+func TestTotalMemory_IsMemTotal(t *testing.T) {
+	data, err := os.ReadFile("/proc/meminfo")
+	require.NoError(t, err)
+
+	var kib int64
+
+	for line := range strings.Lines(string(data)) {
+		if rest, ok := strings.CutPrefix(line, "MemTotal:"); ok {
+			kib, err = strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 10, 64)
+			require.NoError(t, err)
+		}
+	}
+
+	require.Positive(t, kib)
+	assert.Equal(t, kib<<10, totalMemory())
 }

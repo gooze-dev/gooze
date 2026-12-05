@@ -34,8 +34,15 @@ func (a *LocalTestRunnerAdapter) SetTestFlags(flags []string) {
 	a.flags = flags
 }
 
-// SetMemoryLimit sets the memory, in bytes, one go test may hold; 0 is no limit.
+// SetMemoryLimit sets the memory, in bytes, one go test may hold. 0 sets no
+// limit of its own, but a go test still stops at half of the machine's
+// memory: only a runaway mutant gets there, and it would starve the host.
 func (a *LocalTestRunnerAdapter) SetMemoryLimit(limit int64) {
+	// Equivalent: run.mutation_memory is never negative.
+	if limit == 0 { //gooze:ignore comparison
+		limit = totalMemory() / 2
+	}
+
 	a.memoryLimit = limit
 }
 

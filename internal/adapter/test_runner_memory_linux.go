@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,21 @@ import (
 const procDir = "/proc"
 
 const pgrpField, sessionField, rssField = 2, 3, 21
+
+// totalMemory returns the machine's memory in bytes, or 0 when it can't tell.
+func totalMemory() int64 {
+	var info syscall.Sysinfo_t
+	// Equivalent: sysinfo only fails on a bad address, and &info is valid.
+	if err := syscall.Sysinfo(&info); err != nil {
+		return 0 //gooze:ignore numbers
+	}
+
+	// Equivalent where it runs: a 64-bit kernel reports Unit 1, so / is *.
+	//gooze:ignore arithmetic
+	total := uint64(info.Totalram) * uint64(info.Unit) //nolint:unconvert // Totalram is a uint32 on 32-bit systems.
+
+	return int64(min(total, math.MaxInt64))
+}
 
 func watchMemory(cmd *exec.Cmd, limit int64) func() bool {
 	return watchGroupMemory(procDir, cmd.Process.Pid, limit)

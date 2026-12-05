@@ -66,7 +66,7 @@ func TestDefaultFile_Layout(t *testing.T) {
 
 	require.Equal(t, "# gooze.yaml: every key is optional; these are the defaults, unless a comment gives another.", lines[0])
 	assert.Contains(t, lines, "  mutation_disk: 1024         # Disk space limit of a mutation's tests in MiB, for their temp files and their build; above it they are killed and the mutation is reported as a timeout. 0 is no limit. Default: 0.")
-	assert.Contains(t, lines, "  mutation_memory: 1024       # Memory limit of a mutation's tests in MiB, all their processes together; above it they are killed and the mutation is reported as a timeout. 0 is no limit. Linux only. Default: 0.")
+	assert.Contains(t, lines, "  mutation_memory: 1024       # Memory limit of a mutation's tests in MiB, all their processes together; above it they are killed and the mutation is reported as a timeout. 0 sets no limit of its own, but the tests still stop at half of the machine's memory, which only a runaway mutant reaches. Linux only. Default: 0.")
 	assert.Contains(t, lines, "no_cache: false               # Disable incremental caching and force a full re-run.")
 	assert.Contains(t, lines, "")
 	assert.Contains(t, lines, "run:                          # Mutation run settings.")
