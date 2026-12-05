@@ -67,11 +67,11 @@ func TestUntestedPackages_AdviceFitsEachCause(t *testing.T) {
 		},
 		"memory": {
 			FailingTestsError{Package: "./a", OverMemory: true, TimedOut: true},
-			"Raise run.mutation_memory in gooze.yaml (0 is no limit), then run gooze again.",
+			"Raise run.mutation_memory (0 is no limit), then run gooze again.",
 		},
 		"disk": {
 			FailingTestsError{Package: "./a", OverDisk: true, TimedOut: true},
-			"Raise run.mutation_disk in gooze.yaml (0 is no limit), then run gooze again.",
+			"Raise run.mutation_disk (0 is no limit), then run gooze again.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -84,15 +84,15 @@ func TestUntestedPackages_AdviceFitsEachCause(t *testing.T) {
 	}
 }
 
-func TestUntestedPackages_AdviceForEveryCauseOnce(t *testing.T) {
+func TestUntestedPackages_AdviceForEveryCauseOnceInCauseOrder(t *testing.T) {
 	var untested untestedPackages
 
-	untested.add(&FailingTestsError{Package: "./a", OverMemory: true})
 	untested.add(&FailingTestsError{Package: "./b"})
+	untested.add(&FailingTestsError{Package: "./a", OverMemory: true})
 	untested.add(&FailingTestsError{Package: "./c", OverMemory: true})
 
 	assert.True(t, strings.HasSuffix(untested.err().Error(), `
 
-Raise run.mutation_memory in gooze.yaml (0 is no limit), then run gooze again.
+Raise run.mutation_memory (0 is no limit), then run gooze again.
 Fix these tests (go test should pass), then run gooze again.`), untested.err().Error())
 }
