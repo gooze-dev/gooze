@@ -29,4 +29,7 @@ type Report struct {
 	Line int
 	// Scope is set when only some lines of the source were tested.
 	Scope *rpt.Scope
+	// CacheKey is the version of the cache key a stored result was stored
+	// with; 0 for a result tested now.
+	CacheKey int
 }

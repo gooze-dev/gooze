@@ -195,6 +195,7 @@ func newNarrowedRunFixture(t *testing.T, types ...mgen.Type) *narrowedRunFixture
 	expectStream(mutagen, types...)
 
 	gone := rpt.Source{Origin: &rpt.File{FullPath: "/p/gone.go", ShortPath: "gone.go", Hash: "h-gone"}}
+	store.EXPECT().StaleCacheKey(mock.Anything, mock.Anything).Return(false, nil).Maybe()
 	store.EXPECT().CheckUpdates(mock.Anything, m.Path(f.base), mock.Anything, mock.Anything).RunAndReturn(
 		func(context.Context, m.Path, pkg.FileSpill[rpt.Source], func(rpt.Source, []string) bool) (pkg.FileSpill[rpt.Source], pkg.FileSpill[rpt.Source], error) {
 			return spillOfSources(t, calcSource), spillOfSources(t, gone), nil

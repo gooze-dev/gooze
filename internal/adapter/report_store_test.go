@@ -1778,3 +1778,59 @@ func TestLocalReportStore_KeepsEquivalentMutantsApart(t *testing.T) {
 	}))
 	require.Equal(t, want, got)
 }
+
+func TestLocalReportStore_CacheKey(t *testing.T) {
+	dir := t.TempDir()
+	rs := NewReportStore()
+	ctx := context.Background()
+
+	stale, err := rs.StaleCacheKey(ctx, m.Path(dir))
+	require.NoError(t, err)
+	assert.False(t, stale, "no index")
+
+	current := rpt.Source{Origin: &rpt.File{FullPath: "/abs/a.go", Hash: "a"}}
+	old := rpt.Source{Origin: &rpt.File{FullPath: "/abs/b.go", Hash: "b"}}
+	require.NoError(t, rs.SaveReports(ctx, m.Path(dir), reportSpill(t,
+		m.Report{Source: current, Result: m.Result{mgen.Boolean: {{MutationID: "a1", Status: rpt.Killed}}}},
+		m.Report{Source: old, Result: m.Result{mgen.Boolean: {{MutationID: "b1", Status: rpt.Killed}}}, CacheKey: CacheKeyVersion - 1},
+	)))
+	require.NoError(t, rs.RegenerateIndex(ctx, m.Path(dir)))
+
+	index, err := rpt.ReadIndex(dir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, index.StaleReports)
+
+	stale, err = rs.StaleCacheKey(ctx, m.Path(dir))
+	require.NoError(t, err)
+	assert.True(t, stale)
+
+	changed, _, err := rs.CheckUpdates(ctx, m.Path(dir), sourceSpill(t, current, old), nil)
+	require.NoError(t, err)
+
+	var keys []string
+
+	require.NoError(t, changed.Range(func(_ uint64, source rpt.Source) error {
+		keys = append(keys, source.Key())
+		return nil
+	}))
+	assert.Equal(t, []string{"/abs/b.go"}, keys, "only the stale source is tested again")
+}
+
+func TestLocalReportStore_ReportsWithoutACacheKeyUseVersion2(t *testing.T) {
+	assert.Equal(t, 2, decodeReport(rpt.Report{}).CacheKey)
+	assert.Equal(t, 1, decodeReport(rpt.Report{CacheKey: 1}).CacheKey)
+}
+
+func TestStaleKey(t *testing.T) {
+	assert.False(t, staleKey(m.Report{CacheKey: CacheKeyVersion}))
+	assert.True(t, staleKey(m.Report{CacheKey: CacheKeyVersion - 1}), "an older key")
+	assert.True(t, staleKey(m.Report{CacheKey: CacheKeyVersion + 1}), "a later gooze's key")
+}
+
+func TestLocalReportStore_StaleCacheKeyCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := NewReportStore().StaleCacheKey(ctx, m.Path(t.TempDir()))
+	require.ErrorIs(t, err, context.Canceled)
+}

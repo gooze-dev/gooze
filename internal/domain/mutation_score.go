@@ -28,6 +28,9 @@ type MutationScore struct {
 	// ThresholdsSkipped is set on a shard's score when thresholds are set:
 	// a shard holds only part of the results, so report merge checks them.
 	ThresholdsSkipped bool
+	// CacheReset is set when the stored results used another cache key, so
+	// the run tested every mutant in scope again.
+	CacheReset bool
 	// Timing tells where a run's time went; zero for reports directories.
 	Timing RunTiming
 	// Interrupted is set when the run was stopped before it tested every

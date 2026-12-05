@@ -586,6 +586,7 @@ func (w *workflow) scoreRun(ctx context.Context, args TestArgs, sel Selection, r
 	}
 
 	score = score.timeoutsKilled(args.Thresholds.TimeoutsKilled)
+	score.CacheReset = sources.cacheReset
 	score.Timing = run.timing
 	score.Timing.Elapsed = time.Since(run.started)
 	score.ChangedTests = sel.Diff.ChangedTests()
@@ -1098,6 +1099,9 @@ type sourceSet struct {
 	changed pkg.FileSpill[rpt.Source] // the sources to (re-)test
 	deleted pkg.FileSpill[rpt.Source] // stored sources whose files are gone, or nil
 	cached  bool                      // whether unchanged sources reuse stored reports
+	// cacheReset is set when stored results used another cache key, so
+	// their sources are tested again.
+	cacheReset bool
 }
 
 func (s sourceSet) close() {
@@ -1123,13 +1127,19 @@ func (w *workflow) resolveSources(ctx context.Context, args EstimateArgs, sel Se
 		return sourceSet{scanned: scanned, changed: scanned}, nil
 	}
 
+	reset, err := w.reports.StaleCacheKey(ctx, args.Reports)
+	if err != nil {
+		closeSpill("scanned sources", scanned)
+		return sourceSet{}, fmt.Errorf("check the cache key: %w", err)
+	}
+
 	changed, deleted, err := w.reports.CheckUpdates(ctx, args.Reports, scanned, w.untested(ctx, args.mutationOptions(), sel.Types(), sel.exactTypes()))
 	if err != nil {
 		closeSpill("scanned sources", scanned)
 		return sourceSet{}, fmt.Errorf("check updates: %w", err)
 	}
 
-	return sourceSet{scanned: scanned, changed: changed, deleted: deleted, cached: true}, nil
+	return sourceSet{scanned: scanned, changed: changed, deleted: deleted, cached: true, cacheReset: reset}, nil
 }
 
 // errFound stops a mutation stream at the first mutation.
