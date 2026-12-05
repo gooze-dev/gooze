@@ -529,37 +529,39 @@ func TestParseCoverProfile(t *testing.T) {
 	profile := "mode: set\n" +
 		"example.com/p/a.go:3.20,5.2 1 1\n" +
 		"example.com/p/a.go:7.10,7.30 1 0\n" +
-		"example.com/p/sub/b.go:2.1,3.2 1 1\n"
-
-	assert.Equal(t, []coverBlock{
-		{file: "a.go", start: 3, end: 5, run: true},
-		{file: "a.go", start: 7, end: 7, run: false},
-		{file: "b.go", start: 2, end: 3, run: true},
-	}, parseCoverProfile(profile))
-
-	malformed := "example.com/p/a.go:3.20,5.2 1 1 extra\n" +
+		"example.com/p/sub/b.go:2.1,3.2 1 1\n" +
+		"example.com/p/a.go:3.20,5.2 1 1 extra\n" +
 		"example.com/p/a.go 1 1\n" +
+		"example.com/p/a.go:3.20,5.2 1\n" +
 		"example.com/p/a.go:3.20 1 1\n" +
 		"example.com/p/a.go:x.20,5.2 1 1\n" +
-		"example.com/p/a.go:3.20,y.2 1 1\n"
-	assert.Empty(t, parseCoverProfile(malformed))
+		"example.com/p/a.go:3.x,5.2 1 1\n" +
+		"example.com/p/a.go:3.20,y.2 1 1\n" +
+		"example.com/p/a.go:3.20,5.y 1 1\n"
+
+	assert.Equal(t, map[string][]domain.CoverBlock{
+		"a.go": {{StartLine: 3, StartCol: 20, EndLine: 5, EndCol: 2, Run: true}, {StartLine: 7, StartCol: 10, EndLine: 7, EndCol: 30}},
+		"b.go": {{StartLine: 2, StartCol: 1, EndLine: 3, EndCol: 2, Run: true}},
+	}, parseCoverProfile(profile))
 }
 
 func TestAddProfile(t *testing.T) {
 	coverage := domain.NewTestCoverage()
 	addProfile(coverage, "TestA", "mode: set\nexample.com/p/a.go:3.20,5.2 1 1\nexample.com/p/a.go:7.1,8.2 1 0\n")
 
-	assert.Equal(t, []string{"TestA"}, coverage.TestsAt("a.go", 4), "inside the block")
-	assert.Equal(t, []string{"TestA"}, coverage.TestsAt("a.go", 5))
-	assert.Empty(t, coverage.TestsAt("a.go", 7), "a block the test didn't run")
-	assert.True(t, coverage.Measured("a.go", 8))
-	assert.False(t, coverage.Measured("a.go", 6), "between blocks")
+	tests, measured := coverage.At("a.go", 4, 5)
+	assert.Equal(t, []string{"TestA"}, tests)
+	assert.True(t, measured)
+
+	tests, measured = coverage.At("a.go", 7, 3)
+	assert.Empty(t, tests, "a block the test didn't run")
+	assert.True(t, measured)
 }
 
 func TestParseTestList(t *testing.T) {
-	out := "TestA\nTestB\nExampleC\nBenchmarkD\nFuzzE\nok  \texample.com/p\t0.002s\n"
+	out := "TestA\nTestB\nExampleC\nBenchmarkD\nFuzzE\nTestÜber\nok  \texample.com/p\t0.002s\n"
 
-	assert.Equal(t, []string{"TestA", "TestB", "ExampleC", "FuzzE"}, parseTestList(out))
+	assert.Equal(t, []string{"TestA", "TestB", "ExampleC", "FuzzE", "TestÜber"}, parseTestList(out))
 }
 
 func TestLocalTestRunnerAdapter_TestCoverage(t *testing.T) {
@@ -571,7 +573,23 @@ func TestLocalTestRunnerAdapter_TestCoverage(t *testing.T) {
 	coverage, err := NewLocalTestRunnerAdapter().TestCoverage(context.Background(), dir, filepath.Join(dir, "p_test.go"))
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"TestAdd"}, coverage.TestsAt("p.go", 4))
-	assert.Equal(t, []string{"TestSub"}, coverage.TestsAt("p.go", 8))
-	assert.Empty(t, coverage.TestsAt("p.go", 1))
+	tests, measured := coverage.At("p.go", 4, 11)
+	assert.Equal(t, []string{"TestAdd"}, tests)
+	assert.True(t, measured)
+
+	tests, _ = coverage.At("p.go", 8, 11)
+	assert.Equal(t, []string{"TestSub"}, tests)
+
+	_, measured = coverage.At("p.go", 1, 1)
+	assert.False(t, measured, "the package clause")
+}
+
+func TestLocalTestRunnerAdapter_TestCoverageOfATestThatFailsAlone(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/p\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p.go"), []byte("package p\n\nvar m map[string]int\n\nfunc Init() { m = map[string]int{} }\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p_test.go"), []byte("package p\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { Init() }\n\nfunc TestB(t *testing.T) { m[\"a\"] = 1 }\n"), 0o600))
+
+	_, err := NewLocalTestRunnerAdapter().TestCoverage(context.Background(), dir, filepath.Join(dir, "p_test.go"))
+	require.ErrorContains(t, err, "TestB alone")
 }

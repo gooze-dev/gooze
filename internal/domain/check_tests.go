@@ -66,6 +66,9 @@ type testChecks struct {
 	// per package in coverage.
 	covering bool
 	coverage map[string]*packageCoverage
+	// trustUncovered reports a mutant no mapped test runs as not covered; a
+	// deep-copy workspace's tests may run it in a binary they build.
+	trustUncovered bool
 }
 
 type packageCoverage struct {
@@ -78,8 +81,11 @@ type testCheck struct {
 	err  error
 }
 
-func newTestChecks(selection TestSelection) *testChecks {
-	return &testChecks{pkgs: map[string]*testCheck{}, covering: selection == TestSelectionCovering, coverage: map[string]*packageCoverage{}}
+func newTestChecks(selection TestSelection, workspace WorkspaceMode) *testChecks {
+	return &testChecks{
+		pkgs: map[string]*testCheck{}, coverage: map[string]*packageCoverage{},
+		covering: selection == TestSelectionCovering, trustUncovered: workspace != WorkspaceDeepCopy,
+	}
 }
 
 // check returns the error of run for the package in dir, calling run only for

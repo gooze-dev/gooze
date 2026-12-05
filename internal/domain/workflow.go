@@ -411,7 +411,7 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 	}
 
 	testing := time.Now()
-	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch, newTestChecks(args.TestSelection))
+	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, args.MutationTimeout, args.Workspace, watch, newTestChecks(args.TestSelection, args.Workspace))
 
 	if reports == nil {
 		slog.Error("Failed to run mutation tests", "error", err)

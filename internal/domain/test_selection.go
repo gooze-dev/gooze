@@ -10,53 +10,73 @@ import (
 	m "gooze.dev/pkg/gooze/internal/model"
 )
 
-// TestCoverage tells which tests of a package cover which lines of its
-// files, by file name.
+// TestCoverage tells which tests of a package run which blocks of its files,
+// by file name, as coverage profiles count them.
 type TestCoverage struct {
-	byFile map[string][]coveredLines
-	// measured holds the lines of every block a profile counts, run or not;
-	// code outside them, such as package-level initialisers, isn't measured.
-	measured map[string][][2]int
+	byFile map[string][]testedBlock
 }
 
-type coveredLines struct {
-	test       string
-	start, end int
+// CoverBlock is a block of a coverage profile: from StartLine.StartCol to
+// EndLine.EndCol, and whether a test's run counted it.
+type CoverBlock struct {
+	StartLine, StartCol, EndLine, EndCol int
+	Run                                  bool
+}
+
+type testedBlock struct {
+	test string
+	CoverBlock
+}
+
+// contains reports whether the block holds line, at column when it is known
+// (above 0).
+func (b CoverBlock) contains(line, column int) bool {
+	// Equivalent: a column is never negative, so <= 0 is == 0.
+	if column <= 0 { //gooze:ignore comparison
+		return b.StartLine <= line && line <= b.EndLine
+	}
+
+	// Equivalent: past the first test, == is >= and <= on the lines.
+	after := line > b.StartLine || line == b.StartLine && column >= b.StartCol //gooze:ignore comparison
+	before := line < b.EndLine || line == b.EndLine && column <= b.EndCol      //gooze:ignore comparison
+
+	return after && before
 }
 
 // NewTestCoverage returns a TestCoverage that knows no test.
 func NewTestCoverage() *TestCoverage {
-	return &TestCoverage{byFile: map[string][]coveredLines{}, measured: map[string][][2]int{}}
+	return &TestCoverage{byFile: map[string][]testedBlock{}}
 }
 
-// Add records that test covers lines start to end of file.
-func (c *TestCoverage) Add(test, file string, start, end int) {
-	c.byFile[file] = append(c.byFile[file], coveredLines{test: test, start: start, end: end})
+// Add records block of file from the profile of test.
+func (c *TestCoverage) Add(test, file string, block CoverBlock) {
+	c.byFile[file] = append(c.byFile[file], testedBlock{test: test, CoverBlock: block})
 }
 
-// Measure records that profiles count lines start to end of file.
-func (c *TestCoverage) Measure(file string, start, end int) {
-	c.measured[file] = append(c.measured[file], [2]int{start, end})
-}
+// At returns the tests that ran a block holding line and column of file, in
+// name order, and whether any profile counts a block there: code outside
+// every block, such as a package-level initialiser, isn't measured.
+func (c *TestCoverage) At(file string, line, column int) ([]string, bool) {
+	var (
+		tests    []string
+		measured bool
+	)
 
-// Measured reports whether a profile counts line of file.
-func (c *TestCoverage) Measured(file string, line int) bool {
-	return slices.ContainsFunc(c.measured[file], func(lines [2]int) bool { return lines[0] <= line && line <= lines[1] })
-}
+	for _, block := range c.byFile[file] {
+		if !block.contains(line, column) {
+			continue
+		}
 
-// TestsAt returns the tests that cover line of file, in name order.
-func (c *TestCoverage) TestsAt(file string, line int) []string {
-	var tests []string
+		measured = true
 
-	for _, covered := range c.byFile[file] {
-		if covered.start <= line && line <= covered.end && !slices.Contains(tests, covered.test) {
-			tests = append(tests, covered.test)
+		if block.Run && !slices.Contains(tests, block.test) {
+			tests = append(tests, block.test)
 		}
 	}
 
 	slices.Sort(tests)
 
-	return tests
+	return tests, measured
 }
 
 // TestCoverageMapper is a TestRunnerAdapter that can tell which tests of
@@ -144,42 +164,49 @@ const (
 )
 
 // selectTests limits the tests run against mutation under ctx to those that
-// cover its line, when checks select them; false when none covers it. A
-// package whose coverage the workspace can't map, a mutant without a line, or
-// one outside the statements profiles count runs every test.
+// run its position, when checks select them; false when none does. A package
+// whose coverage the workspace can't map, a mutant without a line, or one
+// outside the blocks profiles count runs every test.
 func (c *testChecks) selectTests(ctx context.Context, ws Workspace, mutation m.Mutation) (context.Context, bool) {
-	reader, ok := ws.(TestCoverageReader)
-	// Equivalent: lines start at 1, so == 0 is <= 0.
-	if !c.covering || !ok || mutation.Line == 0 || mutation.Source.Origin == nil || mutation.Source.Test == nil { //gooze:ignore comparison
+	coverage := c.mapped(ctx, ws, mutation)
+	if coverage == nil {
 		return ctx, true
 	}
 
-	coverage := c.coverageOf(filepath.Dir(mutation.Source.Origin.FullPath), func() *TestCoverage {
+	tests, measured := coverage.At(filepath.Base(mutation.Source.Origin.FullPath), mutation.Line, mutation.Column)
+
+	switch {
+	case !measured:
+		// No profile counts its position, as for a package-level
+		// initialiser or the expression of a case: run every test.
+		return ctx, true
+	case len(tests) > 0:
+		return withSelectedTests(ctx, tests), true
+	default:
+		// No test runs it, unless one runs it in a binary it builds, which
+		// profiles don't see.
+		return ctx, !c.trustUncovered
+	}
+}
+
+// mapped returns the coverage of mutation's package when checks select
+// tests and the workspace can map them, or nil.
+func (c *testChecks) mapped(ctx context.Context, ws Workspace, mutation m.Mutation) *TestCoverage {
+	reader, ok := ws.(TestCoverageReader)
+	// A mutant without a line (0) is in no block, so it runs every test.
+	if !c.covering || !ok || mutation.Source.Origin == nil || mutation.Source.Test == nil {
+		return nil
+	}
+
+	return c.coverageOf(filepath.Dir(mutation.Source.Origin.FullPath), func() *TestCoverage {
 		coverage, err := reader.TestCoverage(ctx, mutation)
 		if err != nil {
-			slog.Warn("Failed to map the tests of a package to the lines they cover; running all its tests", "source", mutation.Source.Origin.ShortPath, "error", err)
+			slog.Warn("Failed to map the tests of a package to what they run; running all its tests", "source", mutation.Source.Origin.ShortPath, "error", err)
 			return nil
 		}
 
 		return coverage
 	})
-	if coverage == nil {
-		return ctx, true
-	}
-
-	file := filepath.Base(mutation.Source.Origin.FullPath)
-	if !coverage.Measured(file, mutation.Line) {
-		// Not a statement a profile counts, such as a package-level
-		// initialiser: run every test.
-		return ctx, true
-	}
-
-	tests := coverage.TestsAt(file, mutation.Line)
-	if len(tests) == 0 {
-		return ctx, false
-	}
-
-	return withSelectedTests(ctx, tests), true
 }
 
 // coverageOf returns the coverage of the package in dir, mapping it with read

@@ -27,41 +27,75 @@ func (w *coverageWorkspace) TestCoverage(context.Context, m.Mutation) (*TestCove
 }
 
 func TestTestChecks_SelectTests(t *testing.T) {
+	block := func(sl, sc, el, ec int, run bool) CoverBlock {
+		return CoverBlock{StartLine: sl, StartCol: sc, EndLine: el, EndCol: ec, Run: run}
+	}
+
 	coverage := NewTestCoverage()
-	coverage.Measure("a.go", 1, 9)
-	coverage.Add("TestB", "a.go", 3, 5)
-	coverage.Add("TestA", "a.go", 4, 4)
-	coverage.Add("TestA", "a.go", 4, 6)
-	coverage.Add("TestC", "b.go", 4, 4)
+	coverage.Add("TestB", "a.go", block(3, 10, 5, 2, true))
+	coverage.Add("TestA", "a.go", block(4, 1, 4, 30, true))
+	coverage.Add("TestA", "a.go", block(4, 1, 6, 2, true))
+	coverage.Add("TestA", "a.go", block(8, 13, 9, 2, false))
+	coverage.Add("TestB", "a.go", block(8, 13, 9, 2, false))
 
 	source := rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go", ShortPath: "a.go"}, Test: &rpt.File{FullPath: "/p/a_test.go"}}
-	at := func(line int) m.Mutation { return m.Mutation{Source: source, Line: line} }
+	at := func(line, column int) m.Mutation { return m.Mutation{Source: source, Line: line, Column: column} }
 
 	ws := &coverageWorkspace{coverage: coverage}
-	checks := newTestChecks(TestSelectionCovering)
+	checks := newTestChecks(TestSelectionCovering, WorkspaceOverlay)
 
-	ctx, covered := checks.selectTests(context.Background(), ws, at(4))
+	ctx, covered := checks.selectTests(context.Background(), ws, at(4, 5))
 	assert.True(t, covered)
 	assert.Equal(t, []string{"TestA", "TestB"}, selectedTests(ctx))
 
-	ctx, covered = checks.selectTests(context.Background(), ws, at(6))
+	ctx, covered = checks.selectTests(context.Background(), ws, at(6, 1))
 	assert.True(t, covered)
 	assert.Equal(t, []string{"TestA"}, selectedTests(ctx))
 
-	_, covered = checks.selectTests(context.Background(), ws, at(9))
-	assert.False(t, covered, "no test covers line 9")
-
-	ctx, covered = checks.selectTests(context.Background(), ws, at(12))
-	assert.True(t, covered, "a line no profile counts, such as a package-level initialiser, runs every test")
-	assert.Nil(t, selectedTests(ctx))
+	_, covered = checks.selectTests(context.Background(), ws, at(9, 1))
+	assert.False(t, covered, "no test runs it")
 	assert.Equal(t, 1, ws.calls, "one map per package")
 
-	ctx, covered = checks.selectTests(context.Background(), ws, at(0))
+	ctx, covered = checks.selectTests(context.Background(), ws, at(8, 7))
+	assert.True(t, covered, "the expression of a case, before its body's block, runs every test")
+	assert.Nil(t, selectedTests(ctx))
+
+	ctx, covered = checks.selectTests(context.Background(), ws, at(12, 3))
+	assert.True(t, covered, "a package-level initialiser runs every test")
+	assert.Nil(t, selectedTests(ctx))
+
+	ctx, covered = checks.selectTests(context.Background(), ws, at(0, 0))
 	assert.True(t, covered, "a mutant without a line runs every test")
 	assert.Nil(t, selectedTests(ctx))
+
+	_, covered = newTestChecks(TestSelectionCovering, WorkspaceDeepCopy).selectTests(context.Background(), ws, at(9, 1))
+	assert.True(t, covered, "in a copy, a test may run it in a binary it builds")
 }
 
+func TestCoverBlock_Contains(t *testing.T) {
+	b := CoverBlock{StartLine: 3, StartCol: 10, EndLine: 5, EndCol: 2}
+
+	for _, tc := range []struct {
+		line, column int
+		want         bool
+	}{
+		{3, 9, false}, {3, 10, true}, {4, 1, true}, {5, 2, true}, {5, 3, false},
+		{2, 50, false}, {6, 1, false}, {3, 1, false}, {3, 0, true}, {5, 0, true}, {2, 0, false}, {6, 0, false},
+	} {
+		assert.Equal(t, tc.want, b.contains(tc.line, tc.column), "%d.%d", tc.line, tc.column)
+	}
+}
+
+// plainWorkspace can't map coverage.
+type plainWorkspace struct{}
+
+func (plainWorkspace) Run(context.Context, m.Mutation) (m.Result, error) { return nil, nil }
+func (plainWorkspace) Close(context.Context)                             {}
+
 func TestTestChecks_SelectTestsRunsEveryTestWhenItCantMap(t *testing.T) {
+	mappedA := NewTestCoverage()
+	mappedA.Add("TestA", "a.go", CoverBlock{StartLine: 1, StartCol: 1, EndLine: 9, EndCol: 1, Run: true})
+
 	source := rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go"}, Test: &rpt.File{FullPath: "/p/a_test.go"}}
 	mutation := m.Mutation{Source: source, Line: 4}
 
@@ -69,12 +103,13 @@ func TestTestChecks_SelectTestsRunsEveryTestWhenItCantMap(t *testing.T) {
 		selection TestSelection
 		ws        Workspace
 	}{
-		"package selection": {TestSelectionPackage, &coverageWorkspace{coverage: NewTestCoverage()}},
+		"package selection": {TestSelectionPackage, &coverageWorkspace{coverage: mappedA}},
+		"no map":            {TestSelectionCovering, plainWorkspace{}},
 		"no coverage":       {TestSelectionCovering, &coverageWorkspace{}},
 		"an error":          {TestSelectionCovering, &coverageWorkspace{err: errors.New("boom")}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx, covered := newTestChecks(tc.selection).selectTests(context.Background(), tc.ws, mutation)
+			ctx, covered := newTestChecks(tc.selection, WorkspaceOverlay).selectTests(context.Background(), tc.ws, mutation)
 			assert.True(t, covered)
 			assert.Nil(t, selectedTests(ctx))
 		})
@@ -82,18 +117,19 @@ func TestTestChecks_SelectTestsRunsEveryTestWhenItCantMap(t *testing.T) {
 }
 
 func TestNewTestChecks_CoveringOnlyWhenAsked(t *testing.T) {
-	assert.True(t, newTestChecks(TestSelectionCovering).covering)
-	assert.False(t, newTestChecks(TestSelectionPackage).covering)
-	assert.False(t, newTestChecks("").covering, "unset")
+	assert.True(t, newTestChecks(TestSelectionCovering, WorkspaceOverlay).covering)
+	assert.False(t, newTestChecks(TestSelectionPackage, WorkspaceOverlay).covering)
+	assert.False(t, newTestChecks("", WorkspaceOverlay).covering, "unset")
+	assert.True(t, newTestChecks(TestSelectionCovering, "").trustUncovered)
+	assert.False(t, newTestChecks(TestSelectionCovering, WorkspaceDeepCopy).trustUncovered)
 }
 
 func TestTestChecks_SelectTestsNeedsATestFile(t *testing.T) {
 	coverage := NewTestCoverage()
-	coverage.Measure("a.go", 4, 4)
-	coverage.Add("TestA", "a.go", 4, 4)
+	coverage.Add("TestA", "a.go", CoverBlock{StartLine: 4, StartCol: 1, EndLine: 4, EndCol: 9, Run: true})
 	source := rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go"}}
 
-	ctx, covered := newTestChecks(TestSelectionCovering).selectTests(context.Background(), &coverageWorkspace{coverage: coverage}, m.Mutation{Source: source, Line: 4})
+	ctx, covered := newTestChecks(TestSelectionCovering, WorkspaceOverlay).selectTests(context.Background(), &coverageWorkspace{coverage: coverage}, m.Mutation{Source: source, Line: 4})
 	assert.True(t, covered)
 	assert.Nil(t, selectedTests(ctx))
 }
@@ -122,4 +158,17 @@ func TestRunMutantTests_SelectedTests(t *testing.T) {
 
 	_, _ = runMutantTests(withSelectedTests(context.Background(), []string{}), runner, "/w", "/w/a_test.go", "")
 	assert.Equal(t, "all", runner.ran, "an empty selection")
+}
+
+func TestColumnForOffset(t *testing.T) {
+	content := []byte("ab\ncde\n")
+
+	assert.Equal(t, 1, columnForOffset(content, 0))
+	assert.Equal(t, 2, columnForOffset(content, 1))
+	assert.Equal(t, 1, columnForOffset(content, 3), "first byte of the second line")
+	assert.Equal(t, 3, columnForOffset(content, 5))
+	assert.Equal(t, 1, columnForOffset(content, 7), "the end, after the last newline")
+	assert.Equal(t, 4, columnForOffset(content, 6))
+	assert.Equal(t, 0, columnForOffset(content, -1), "no difference")
+	assert.Equal(t, 0, columnForOffset(content, 9), "past the end")
 }
