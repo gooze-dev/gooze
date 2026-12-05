@@ -1934,6 +1934,7 @@ func TestWorkflow_Test_ErrorsAreReturned(t *testing.T) {
 
 	t.Run("cache key", func(t *testing.T) {
 		fs, store, reporter, mutagen := setup()
+		store.EXPECT().CheckUpdates(ctx, mock.Anything, mock.Anything, mock.Anything).Return(spillOf[rpt.Source](t), spillOf[rpt.Source](t), nil)
 		store.EXPECT().StaleCacheKey(ctx, mock.Anything).Return(false, boom)
 
 		err := domain.NewWorkflow(fs, store, reporter, nil, mutagen).Test(ctx, cached)

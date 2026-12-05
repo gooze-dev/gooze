@@ -68,7 +68,7 @@ func runReportsHint(score domain.MutationScore) string {
 
 	reset := ""
 	if score.CacheReset {
-		reset = "Stored results used the cache key of another gooze version, so their mutants were tested again."
+		reset = "Stored results of files in scope used the cache key of another gooze version, so they are tested again."
 	}
 
 	return joinLines(reset, reports, thresholds)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -22,12 +23,30 @@ import (
 )
 
 // LocalReportStore stores reports as YAML files on the local filesystem.
-type LocalReportStore struct{}
+type LocalReportStore struct {
+	mu sync.Mutex
+	// staleIn holds, by reports directory, whether its last CheckUpdates
+	// returned a source as changed for its cache key.
+	staleIn map[string]bool
+}
 
 // NewReportStore constructs a LocalReportStore instance ready to
 // be wired into the workflow.
 func NewReportStore() *LocalReportStore {
 	return &LocalReportStore{}
+}
+
+// recordStale records whether CheckUpdates of path returned a source as
+// changed for its cache key.
+func (rs *LocalReportStore) recordStale(path string, stale bool) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+
+	if rs.staleIn == nil {
+		rs.staleIn = map[string]bool{}
+	}
+
+	rs.staleIn[path] = stale
 }
 
 // SaveReports writes one YAML file per report from the filespill into the provided directory.
@@ -402,7 +421,25 @@ func (rs *LocalReportStore) CheckUpdates(
 		}
 	}
 
-	return rs.splitChangedAndDeleted(stored, sources, untested)
+	changed, deleted, err := rs.splitChangedAndDeleted(stored, sources, untested)
+	if err == nil {
+		rs.recordStale(dirPath, anyStale(stored, changed))
+	}
+
+	return changed, deleted, err
+}
+
+// anyStale reports whether a source of changed has stored results of another
+// cache key.
+func anyStale(stored map[string]storedSourceState, changed pkg.FileSpill[rpt.Source]) bool {
+	stale := false
+
+	_ = changed.Range(func(_ uint64, source rpt.Source) error {
+		stale = stale || stored[source.Key()].stale
+		return nil
+	})
+
+	return stale
 }
 
 func (rs *LocalReportStore) splitChangedAndDeleted(
@@ -594,16 +631,10 @@ func (rs *LocalReportStore) mutatorsChanged(stored map[string]int) bool {
 	return false
 }
 
-// CacheKeyVersion is the version of what a stored result's key covers: the
-// source, its tests and, since v1.8.0, the other sources of its package.
-// Bump it in a release that changes what the key covers or what a result
-// means, so results stored with an older key are tested again.
-const CacheKeyVersion = 2
-
 // legacyCacheKey is the version of reports that record none: v1.8.0's.
 const legacyCacheKey = 2
 
-// marshalReport writes a result tested now with CacheKeyVersion, and keeps
+// marshalReport writes a result tested now with m.CacheKeyVersion, and keeps
 // the version of a stored one, so a merge doesn't refresh a stale result.
 func (rs *LocalReportStore) marshalReport(report m.Report) ([]byte, error) {
 	return yaml.Marshal(rpt.Report{
@@ -612,7 +643,7 @@ func (rs *LocalReportStore) marshalReport(report m.Report) ([]byte, error) {
 		Diff:     report.Diff,
 		Line:     report.Line,
 		Scope:    report.Scope,
-		CacheKey: cmp.Or(report.CacheKey, CacheKeyVersion),
+		CacheKey: cmp.Or(report.CacheKey, m.CacheKeyVersion),
 	})
 }
 
@@ -627,26 +658,23 @@ func decodeReport(report rpt.Report) m.Report {
 	}
 }
 
-// StaleCacheKey reports whether the index in path counts reports stored with
-// another cache key. Without an index there are none.
+// StaleCacheKey reports whether the last CheckUpdates of path returned a
+// source as changed because its stored results used another cache key.
 func (rs *LocalReportStore) StaleCacheKey(ctx context.Context, path m.Path) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 
-	index, err := rpt.ReadIndex(string(path))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
 
-	// Equivalent: a count is never below 0.
-	return index.StaleReports > 0, err //gooze:ignore comparison
+	return rs.staleIn[string(path)], nil
 }
 
 // staleKey reports whether report was stored with another cache key: an
 // older one, or a newer one of a later gooze, whose key this one can't check.
 func staleKey(report m.Report) bool {
-	return report.CacheKey != CacheKeyVersion
+	return report.StaleKey()
 }
 
 func encodeResult(result m.Result) []rpt.Result {
@@ -746,10 +774,6 @@ func newIndexBuilder(rs *LocalReportStore) *indexBuilder {
 
 func (b *indexBuilder) add(report m.Report) {
 	b.count++
-
-	if staleKey(report) {
-		b.index.StaleReports++
-	}
 
 	sourceHex := b.rs.sourceHex(report.Source)
 	reportFile := b.rs.computeReportHash(report.Result) + ".yaml"

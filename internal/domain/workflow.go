@@ -1127,16 +1127,18 @@ func (w *workflow) resolveSources(ctx context.Context, args EstimateArgs, sel Se
 		return sourceSet{scanned: scanned, changed: scanned}, nil
 	}
 
-	reset, err := w.reports.StaleCacheKey(ctx, args.Reports)
-	if err != nil {
-		closeSpill("scanned sources", scanned)
-		return sourceSet{}, fmt.Errorf("check the cache key: %w", err)
-	}
-
 	changed, deleted, err := w.reports.CheckUpdates(ctx, args.Reports, scanned, w.untested(ctx, args.mutationOptions(), sel.Types(), sel.exactTypes()))
 	if err != nil {
 		closeSpill("scanned sources", scanned)
 		return sourceSet{}, fmt.Errorf("check updates: %w", err)
+	}
+
+	reset, err := w.reports.StaleCacheKey(ctx, args.Reports)
+	if err != nil {
+		closeSpill("scanned sources", scanned)
+		sourceSet{changed: changed, deleted: deleted}.close()
+
+		return sourceSet{}, fmt.Errorf("check the cache key: %w", err)
 	}
 
 	return sourceSet{scanned: scanned, changed: changed, deleted: deleted, cached: true, cacheReset: reset}, nil

@@ -165,8 +165,8 @@ type ReportStore interface {
 	// LoadSelection returns the selection recorded in path, or an empty one
 	// when there is none.
 	LoadSelection(ctx context.Context, path m.Path) (rpt.Selection, error)
-	// StaleCacheKey reports whether path holds results stored with another
-	// cache key, whose sources CheckUpdates returns as changed.
+	// StaleCacheKey reports whether the last CheckUpdates of path returned a
+	// source as changed because its stored results used another cache key.
 	StaleCacheKey(ctx context.Context, path m.Path) (bool, error)
 }
 
