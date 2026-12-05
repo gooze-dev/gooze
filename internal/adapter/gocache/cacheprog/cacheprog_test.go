@@ -1,6 +1,7 @@
 package cacheprog
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -35,11 +36,13 @@ func requests(t *testing.T, reqs ...request) *bytes.Buffer {
 func serve(t *testing.T, in io.Reader, shared, layerDir string) []response {
 	t.Helper()
 
-	var out bytes.Buffer
-	require.NoError(t, Serve(in, &out, shared, layerDir))
+	// A server that doesn't stop fails at the writer's limit instead of
+	// running on.
+	out := &limitedWriter{left: 100}
+	require.NoError(t, Serve(in, out, shared, layerDir))
 
 	var responses []response
-	for dec := json.NewDecoder(&out); dec.More(); {
+	for dec := json.NewDecoder(&out.Buffer); dec.More(); {
 		var res response
 		require.NoError(t, dec.Decode(&res))
 		responses = append(responses, res)
@@ -166,4 +169,85 @@ func TestServe_OnlyCloseEndsTheSession(t *testing.T) {
 	got := serve(t, in, t.TempDir(), t.TempDir())
 	require.Len(t, got, 3, "a command sorted before close doesn't end it")
 	assert.Equal(t, response{ID: 2, Miss: true}, got[2])
+}
+
+func TestReadBody(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in   string
+		size int64
+		want string
+		err  string
+	}{
+		"body":                  {`"YWJj"` + "\n", 3, "abc", ""},
+		"after a blank line":    {"\n  \n" + `"YWJj"` + "\n", 3, "abc", ""},
+		"at the end of input":   {`"YWJj"`, 3, "abc", ""},
+		"empty":                 {`""` + "\n", 0, "", ""},
+		"shorter than its size": {`"YWJj"` + "\n", 4, "", "has 3 bytes, not 4"},
+		"longer than its size":  {`"YWJj"` + "\n", 2, "", "has 3 bytes, not 2"},
+		"not a string":          {`YWJj` + "\n", 3, "", "not a JSON string"},
+		"an opening quote":      {`"` + "\n", 0, "", "not a JSON string"},
+		"no closing quote":      {`"YWJj` + "\n", 3, "", "not a JSON string"},
+		"not base64":            {`"!!!!"` + "\n", 3, "", "put body"},
+		"nothing at all":        {"", 3, "", "EOF"},
+		"only blank lines":      {"\n\n", 3, "", "EOF"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := readBody(bufio.NewReader(strings.NewReader(tc.in)), tc.size)
+			if tc.err != "" {
+				require.ErrorContains(t, err, tc.err)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
+		})
+	}
+}
+
+func TestReadRequest(t *testing.T) {
+	r := bufio.NewReader(strings.NewReader("\n" + `{"ID":1,"Command":"get"}` + "\n\n" + `{"ID":2,"Command":"close"}`))
+
+	req, ok, err := readRequest(r)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, request{ID: 1, Command: "get"}, req)
+
+	req, ok, err = readRequest(r)
+	require.NoError(t, err)
+	assert.True(t, ok, "the last line needs no newline")
+	assert.Equal(t, request{ID: 2, Command: "close"}, req)
+
+	_, ok, err = readRequest(r)
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+// errReader fails every read.
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("broken") }
+
+func TestReadRequest_ReadError(t *testing.T) {
+	_, ok, err := readRequest(bufio.NewReader(errReader{}))
+	require.EqualError(t, err, "broken")
+	assert.False(t, ok)
+
+	_, err = readBody(bufio.NewReader(errReader{}), 1)
+	require.EqualError(t, err, "broken")
+}
+
+// limitedWriter is a buffer that fails once it has taken left writes.
+type limitedWriter struct {
+	bytes.Buffer
+	left int
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	if w.left == 0 {
+		return 0, errors.New("too many responses")
+	}
+
+	w.left--
+
+	return w.Buffer.Write(p)
 }
