@@ -45,9 +45,12 @@ type EstimateArgs struct {
 	// Run is a regular expression, as for go test -run; when set, only
 	// functions whose name or Type.Name matches are mutated.
 	Run string
-	// Mutagens names the mutagens to run (items may be comma-separated);
-	// empty runs all of DefaultMutations.
+	// Mutagens narrows the run to these mutagens (--mutagens; items may be
+	// comma-separated), so it writes its reports apart from the main ones.
 	Mutagens []string
+	// ProjectMutagens are the mutagens of the project's full run (run.mutagens);
+	// empty means DefaultMutations. They don't narrow the run.
+	ProjectMutagens []string
 	// EnumBounds skips the comparison mutants that are equivalent when an
 	// enum's lowest and highest constants bound its type (mutagen.comparison.enum_bounds).
 	EnumBounds bool

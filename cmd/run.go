@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
 	"gooze.dev/pkg/gooze/cmd/report"
@@ -33,6 +34,11 @@ var runDiffFlag string
 // some functions and mutagens. --run is a flag only, like go test -run.
 var runPatternFlag string
 var runMutagensFlag []string
+
+// runMutagensFlagSet is the --mutagens flag of the last run command made: set
+// on the command line it narrows the run, while run.mutagens from the config
+// file or the environment names the mutagens of the project's full run.
+var runMutagensFlagSet *pflag.Flag
 var runWorkspaceFlag string
 var runFailFastFlag string
 var runDiffTestsFlag string
@@ -160,7 +166,8 @@ func configureRunFlags(cmd *cobra.Command) (report.ThresholdFlags, report.Thresh
 	cmd.Flags().StringVar(&runPatternFlag, runFlagName, "", "mutate only functions matching this regular expression, as for go test -run (matches Name, or Type.Name for methods)")
 
 	cmd.Flags().StringSliceVar(&runMutagensFlag, mutagensFlagName, schemaDefault[[]string](config.KeyRunMutagens), "mutagens to run, comma-separated: "+strings.Join(mgen.Names(), ", ")+" (default all but branch, statement and loop)")
-	bindFlagToConfig(cmd.Flags().Lookup(mutagensFlagName), config.KeyRunMutagens)
+	runMutagensFlagSet = cmd.Flags().Lookup(mutagensFlagName)
+	bindFlagToConfig(runMutagensFlagSet, config.KeyRunMutagens)
 
 	cmd.Flags().StringVar(&runWorkspaceFlag, workspaceFlagName, schemaDefault[string](config.KeyRunWorkspace), "how mutants are built: overlay (go test -overlay in the project) or deep-copy (a copy of the project per worker, for tests that build the code in a subprocess or read source files)")
 	bindFlagToConfig(cmd.Flags().Lookup(workspaceFlagName), config.KeyRunWorkspace)
@@ -221,6 +228,11 @@ func runEstimateArgs(args []string) domain.EstimateArgs {
 		args = []string{"./..."}
 	}
 
+	mutagens, projectMutagens := viper.GetStringSlice(config.KeyRunMutagens), []string(nil)
+	if runMutagensFlagSet == nil || !runMutagensFlagSet.Changed {
+		mutagens, projectMutagens = nil, mutagens
+	}
+
 	return domain.EstimateArgs{
 		Paths:     parsePaths(args),
 		Exclude:   viper.GetStringSlice(config.KeyPathsExclude),
@@ -229,7 +241,9 @@ func runEstimateArgs(args []string) domain.EstimateArgs {
 		Diff:      viper.GetString(config.KeyRunDiff),
 		DiffTests: domain.DiffTests(viper.GetString(config.KeyRunDiffTests)),
 		Run:       runPatternFlag,
-		Mutagens:  viper.GetStringSlice(config.KeyRunMutagens),
+		Mutagens:  mutagens,
+
+		ProjectMutagens: projectMutagens,
 
 		EnumBounds: viper.GetBool(config.KeyMutagenComparisonEnumBounds),
 		GoCache: domain.GoCache{

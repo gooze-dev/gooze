@@ -450,16 +450,40 @@ func TestRunCmd_MutagensDefaultEmpty(t *testing.T) {
 	require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "./..."))
 }
 
-func TestRunCmd_MutagensFromEnv(t *testing.T) {
+func TestRunCmd_MutagensFromEnvAreTheProjectSet(t *testing.T) {
 	t.Setenv("GOOZE_RUN_MUTAGENS", "comparison,logical")
 
 	mockWorkflow := domainmocks.NewMockWorkflow(t)
 	mockWorkflow.On("Test", mock.Anything, mock.MatchedBy(func(args domain.TestArgs) bool {
 		// The workflow splits on commas, so the raw env value is enough.
-		return assert.ObjectsAreEqual([]string{"comparison,logical"}, args.Mutagens)
+		return assert.ObjectsAreEqual([]string{"comparison,logical"}, args.ProjectMutagens) && len(args.Mutagens) == 0
 	})).Return(nil)
 
 	require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "./..."))
+}
+
+func TestRunCmd_MutagensFromConfigAreTheProjectSet(t *testing.T) {
+	require.NoError(t, viper.MergeConfigMap(map[string]any{"run": map[string]any{"mutagens": []string{"comparison"}}}))
+	t.Cleanup(func() { _ = viper.MergeConfigMap(map[string]any{"run": map[string]any{"mutagens": []string{}}}) })
+
+	mockWorkflow := domainmocks.NewMockWorkflow(t)
+	mockWorkflow.On("Test", mock.Anything, mock.MatchedBy(func(args domain.TestArgs) bool {
+		return assert.ObjectsAreEqual([]string{"comparison"}, args.ProjectMutagens) && len(args.Mutagens) == 0
+	})).Return(nil)
+
+	require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "./..."))
+}
+
+func TestRunCmd_MutagensFlagNarrowsTheConfiguredSet(t *testing.T) {
+	require.NoError(t, viper.MergeConfigMap(map[string]any{"run": map[string]any{"mutagens": []string{"comparison"}}}))
+	t.Cleanup(func() { _ = viper.MergeConfigMap(map[string]any{"run": map[string]any{"mutagens": []string{}}}) })
+
+	mockWorkflow := domainmocks.NewMockWorkflow(t)
+	mockWorkflow.On("Test", mock.Anything, mock.MatchedBy(func(args domain.TestArgs) bool {
+		return assert.ObjectsAreEqual([]string{"unary"}, args.Mutagens) && len(args.ProjectMutagens) == 0
+	})).Return(nil)
+
+	require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "--mutagens", "unary", "./..."))
 }
 
 func TestRunCmd_WithSharding(t *testing.T) {
