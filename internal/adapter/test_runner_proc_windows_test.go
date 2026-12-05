@@ -4,6 +4,7 @@ package adapter
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -81,8 +82,9 @@ func sleepingTree(t *testing.T) (*exec.Cmd, int) {
 	return cmd, child
 }
 
+// helperCommand is made with a context, as setProcessGroup's Cancel requires.
 func helperCommand(role string) *exec.Cmd {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessTreeHelper$")
+	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestProcessTreeHelper$")
 	cmd.Env = append(os.Environ(), treeHelperEnv+"="+role)
 
 	return cmd
