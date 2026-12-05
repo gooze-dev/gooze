@@ -1,6 +1,5 @@
 ---
 # gooze's own mutation testing settings.
-# Leave run.parallel unset to use each installed version's default.
 # Reference: https://gooze.dev/docs/config/
 output: .gooze-reports        # Directory where mutation reports are written.
 no_cache: false               # Disable incremental caching and force a full re-run.
