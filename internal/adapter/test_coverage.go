@@ -48,11 +48,7 @@ func (a *LocalTestRunnerAdapter) TestCoverage(ctx context.Context, workDir, test
 			continue
 		}
 
-		for file, ranges := range parseCoverProfile(string(data)) {
-			for _, lines := range ranges {
-				coverage.Add(test, file, lines[0], lines[1])
-			}
-		}
+		addProfile(coverage, test, string(data))
 	}
 
 	return coverage, ctx.Err()
@@ -73,6 +69,15 @@ func (a *LocalTestRunnerAdapter) RunSelectedTests(ctx context.Context, workDir, 
 // cloneFlags returns a copy of flags to append to.
 func cloneFlags(flags []string) []string {
 	return append([]string(nil), flags...)
+}
+
+// addProfile records in coverage the lines profile counts as run by test.
+func addProfile(coverage *domain.TestCoverage, test, profile string) {
+	for file, ranges := range parseCoverProfile(profile) {
+		for _, lines := range ranges {
+			coverage.Add(test, file, lines[0], lines[1])
+		}
+	}
 }
 
 // parseTestList returns the names go test -list printed in out.
@@ -96,16 +101,14 @@ func parseCoverProfile(profile string) map[string][][2]int {
 	for line := range strings.Lines(profile) {
 		// file:startLine.startCol,endLine.endCol statements count
 		fields := strings.Fields(line)
-		if len(fields) != 3 || fields[2] == "0" {
+		// Equivalent: a count is a non-negative number, so == "0" is <= "0".
+		if len(fields) != 3 || fields[2] == "0" { //gooze:ignore comparison
 			continue
 		}
 
-		file, span, ok := strings.Cut(fields[0], ":")
-		start, end, ok2 := strings.Cut(span, ",")
-
-		if !ok || !ok2 {
-			continue
-		}
+		// Without : or , a line number is empty and doesn't parse below.
+		file, span, _ := strings.Cut(fields[0], ":")
+		start, end, _ := strings.Cut(span, ",")
 
 		startLine, err1 := strconv.Atoi(strings.Split(start, ".")[0])
 		endLine, err2 := strconv.Atoi(strings.Split(end, ".")[0])

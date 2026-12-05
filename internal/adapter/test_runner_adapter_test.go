@@ -532,6 +532,22 @@ func TestParseCoverProfile(t *testing.T) {
 		"example.com/p/sub/b.go:2.1,3.2 1 1\n"
 
 	assert.Equal(t, map[string][][2]int{"a.go": {{3, 5}}, "b.go": {{2, 3}}}, parseCoverProfile(profile))
+
+	malformed := "example.com/p/a.go:3.20,5.2 1 1 extra\n" +
+		"example.com/p/a.go 1 1\n" +
+		"example.com/p/a.go:3.20 1 1\n" +
+		"example.com/p/a.go:x.20,5.2 1 1\n" +
+		"example.com/p/a.go:3.20,y.2 1 1\n"
+	assert.Empty(t, parseCoverProfile(malformed))
+}
+
+func TestAddProfile(t *testing.T) {
+	coverage := domain.NewTestCoverage()
+	addProfile(coverage, "TestA", "mode: set\nexample.com/p/a.go:3.20,5.2 1 1\n")
+
+	assert.Equal(t, []string{"TestA"}, coverage.TestsAt("a.go", 4), "inside the block")
+	assert.Equal(t, []string{"TestA"}, coverage.TestsAt("a.go", 5))
+	assert.Empty(t, coverage.TestsAt("a.go", 6))
 }
 
 func TestParseTestList(t *testing.T) {

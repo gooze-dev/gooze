@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -73,4 +74,46 @@ func TestTestChecks_SelectTestsRunsEveryTestWhenItCantMap(t *testing.T) {
 			assert.Nil(t, selectedTests(ctx))
 		})
 	}
+}
+
+func TestNewTestChecks_CoveringOnlyWhenAsked(t *testing.T) {
+	assert.True(t, newTestChecks(TestSelectionCovering).covering)
+	assert.False(t, newTestChecks(TestSelectionPackage).covering)
+	assert.False(t, newTestChecks("").covering, "unset")
+}
+
+func TestTestChecks_SelectTestsNeedsATestFile(t *testing.T) {
+	coverage := NewTestCoverage()
+	coverage.Add("TestA", "a.go", 4, 4)
+	source := rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go"}}
+
+	ctx, covered := newTestChecks(TestSelectionCovering).selectTests(context.Background(), &coverageWorkspace{coverage: coverage}, m.Mutation{Source: source, Line: 4})
+	assert.True(t, covered)
+	assert.Nil(t, selectedTests(ctx))
+}
+
+// selectingRunner records which way a mutant's tests were run.
+type selectingRunner struct{ ran string }
+
+func (r *selectingRunner) RunGoTest(context.Context, string, string, string) (string, error) {
+	r.ran = "all"
+	return "", nil
+}
+
+func (r *selectingRunner) RunSelectedTests(_ context.Context, _, _, _ string, tests []string) (string, error) {
+	r.ran = strings.Join(tests, ",")
+	return "", nil
+}
+
+func TestRunMutantTests_SelectedTests(t *testing.T) {
+	runner := &selectingRunner{}
+
+	_, _ = runMutantTests(withSelectedTests(context.Background(), []string{"TestA"}), runner, "/w", "/w/a_test.go", "")
+	assert.Equal(t, "TestA", runner.ran)
+
+	_, _ = runMutantTests(context.Background(), runner, "/w", "/w/a_test.go", "")
+	assert.Equal(t, "all", runner.ran, "no selection")
+
+	_, _ = runMutantTests(withSelectedTests(context.Background(), []string{}), runner, "/w", "/w/a_test.go", "")
+	assert.Equal(t, "all", runner.ran, "an empty selection")
 }

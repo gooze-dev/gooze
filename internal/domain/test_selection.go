@@ -89,15 +89,7 @@ func (ws *workspace) TestCoverage(ctx context.Context, mutation m.Mutation) (*Te
 		return nil, nil //nolint:nilnil // nil: the runner can't tell.
 	}
 
-	if err := validateMutation(mutation); err != nil {
-		return nil, err
-	}
-
-	if err := ws.ensurePrepared(ctx, m.Path(mutation.Source.Origin.FullPath)); err != nil {
-		return nil, err
-	}
-
-	testPath, err := ws.tmpPath(ctx, m.Path(mutation.Source.Test.FullPath))
+	testPath, err := ws.copiedTestPath(ctx, mutation)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +136,8 @@ const (
 // runs every test.
 func (c *testChecks) selectTests(ctx context.Context, ws Workspace, mutation m.Mutation) (context.Context, bool) {
 	reader, ok := ws.(TestCoverageReader)
-	if !c.covering || !ok || mutation.Line == 0 || mutation.Source.Origin == nil || mutation.Source.Test == nil {
+	// Equivalent: lines start at 1, so == 0 is <= 0.
+	if !c.covering || !ok || mutation.Line == 0 || mutation.Source.Origin == nil || mutation.Source.Test == nil { //gooze:ignore comparison
 		return ctx, true
 	}
 
