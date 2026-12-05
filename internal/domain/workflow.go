@@ -1452,7 +1452,7 @@ func (w *workflow) testReports(
 
 	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, queues, results))
 
-	checks := newTestChecks(workspace)
+	checks := &testChecks{pkgs: make(map[string]*testCheck)}
 	for threadID := range effectiveThreads {
 		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, mutationTimeout, workspace, checks, watch, results))
 	}
@@ -1700,7 +1700,7 @@ func (w *workflow) consumeMutations(
 			// The collector drains results until they are closed, so this
 			// send never blocks for good, and an outcome finished before an
 			// interruption is not lost.
-			results <- w.runMutation(ctx, ws, checks, mutation, threadID, mutationTimeout, watch)
+			results <- w.runMutation(ctx, ws, workspace, checks, mutation, threadID, mutationTimeout, watch)
 		}
 
 		return ctx.Err()
@@ -1713,17 +1713,21 @@ func (w *workflow) consumeMutations(
 func (w *workflow) runMutation(
 	ctx context.Context,
 	ws Workspace,
+	workspace WorkspaceMode,
 	checks *testChecks,
 	mutation m.Mutation,
 	threadID int,
 	mutationTimeout time.Duration,
 	watch *failFastWatch,
 ) mutationOutcome {
-	check := checks.forMutation(mutation)
-	if check != nil && checks.workspace != WorkspaceDeepCopy {
-		// Overlay tests share their package's working directory.
-		check.overlay.Lock()
-		defer check.overlay.Unlock()
+	var check *testCheck
+	if source := mutation.Source; source.Origin != nil && source.Test != nil {
+		check = checks.forPackage(filepath.Dir(source.Origin.FullPath))
+		if workspace != WorkspaceDeepCopy {
+			// Overlay tests share their package's working directory.
+			check.overlay.Lock()
+			defer check.overlay.Unlock()
+		}
 	}
 
 	if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {

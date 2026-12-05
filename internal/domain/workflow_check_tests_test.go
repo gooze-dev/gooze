@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,9 +118,7 @@ func runChecked(t *testing.T, ctx context.Context, ws domain.Workspace, mutation
 
 	args.Paths = []m.Path{"./..."}
 	args.Reports = "reports"
-	if args.Threads == 0 {
-		args.Threads = 1
-	}
+	args.Threads = max(args.Threads, 1)
 	args.TotalShardCount = 1
 
 	err := wf.Test(ctx, args)
@@ -133,68 +132,55 @@ func killedResult(mutation m.Mutation) m.Result {
 
 func TestWorkflow_TestIsolatesOverlayTestsByPackage(t *testing.T) {
 	for _, tt := range []struct {
-		name        string
-		mode        domain.WorkspaceMode
-		secondDir   string
-		wantRunning int
-		cancel      bool
+		name       string
+		mode       domain.WorkspaceMode
+		secondDir  string
+		concurrent bool
+		wantErr    error
 	}{
-		{"default overlay in the same package", "", "a", 1, false},
-		{"overlay in the same package", domain.WorkspaceOverlay, "a", 1, false},
-		{"overlay in different packages", domain.WorkspaceOverlay, "b", 2, false},
-		{"deep copy in the same package", domain.WorkspaceDeepCopy, "a", 2, false},
-		{"canceled while waiting for the same package", domain.WorkspaceOverlay, "a", 1, true},
+		{"default overlay in the same package", "", "a", false, nil},
+		{"overlay in the same package", domain.WorkspaceOverlay, "a", false, nil},
+		{"overlay in different packages", domain.WorkspaceOverlay, "b", true, nil},
+		{"deep copy in the same package", domain.WorkspaceDeepCopy, "a", true, nil},
+		{"canceled while waiting for the same package", domain.WorkspaceOverlay, "a", false, context.Canceled},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mutations := []m.Mutation{
 				{ID: "first", Source: checkSource("a", "first"), Type: mgen.Comparison},
 				{ID: "second", Source: checkSource(tt.secondDir, "second"), Type: mgen.Comparison},
 			}
-			started := make(chan struct{}, len(mutations))
-			release := make(chan struct{})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			wantRuns := len(mutations)
-			if tt.cancel {
-				wantRuns = tt.wantRunning
-			}
-
+			var started atomic.Int32
 			ws := new(domainmocks.MockWorkspace)
 			ws.EXPECT().Close(mock.Anything).Return()
 			ws.EXPECT().Run(mock.Anything, mock.Anything).
 				RunAndReturn(func(_ context.Context, mutation m.Mutation) (m.Result, error) {
-					started <- struct{}{}
-					<-release
+					if started.Add(1) == 1 {
+						bothStarted := func() bool { return started.Load() == 2 }
+						if tt.concurrent {
+							assert.Eventually(t, bothStarted, 2*time.Second, time.Millisecond)
+						} else {
+							assert.Never(t, bothStarted, 100*time.Millisecond, time.Millisecond)
+						}
+
+						if tt.wantErr != nil {
+							cancel()
+						}
+					}
 
 					return killedResult(mutation), nil
-				}).Times(wantRuns)
-
-			done := make(chan error, 1)
-			go func() {
-				err, _, _ := runChecked(t, ctx, ws, mutations, domain.TestArgs{
-					Threads: 2, Workspace: tt.mode,
 				})
-				done <- err
-			}()
 
-			assert.Eventually(t, func() bool { return len(started) >= tt.wantRunning }, 2*time.Second, time.Millisecond)
-			if tt.wantRunning == 1 {
-				assert.Never(t, func() bool { return len(started) > 1 }, 100*time.Millisecond, time.Millisecond)
+			err, _, _ := runChecked(t, ctx, ws, mutations, domain.TestArgs{Threads: 2, Workspace: tt.mode})
+			require.ErrorIs(t, err, tt.wantErr)
+			wantRuns := len(mutations)
+			if tt.wantErr != nil {
+				wantRuns--
 			}
 
-			if tt.cancel {
-				cancel()
-			}
-
-			close(release)
-			if tt.cancel {
-				require.ErrorIs(t, <-done, context.Canceled)
-			} else {
-				require.NoError(t, <-done)
-			}
-
-			ws.AssertExpectations(t)
+			assert.EqualValues(t, wantRuns, started.Load())
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"runtime"
@@ -107,16 +108,10 @@ func newRunCmd() *cobra.Command {
 // runTestArgs builds the arguments of a test run from the parsed flags and
 // the config.
 func runTestArgs(estimateArgs domain.EstimateArgs, shardIndex, totalShards int, minimums domain.Thresholds) domain.TestArgs {
-	workers := configInt(config.KeyRunParallel)
-	// Equivalent: config validation rejects negative worker counts.
-	if workers == 0 { //gooze:ignore comparison
-		workers = runtime.GOMAXPROCS(0)
-	}
-
 	return domain.TestArgs{
 		EstimateArgs:       estimateArgs,
 		Reports:            estimateArgs.Reports,
-		Threads:            workers,
+		Threads:            cmp.Or(configInt(config.KeyRunParallel), runtime.GOMAXPROCS(0)),
 		ShardIndex:         shardIndex,
 		TotalShardCount:    totalShards,
 		MutationTimeout:    time.Duration(configInt(config.KeyRunMutationTimeout)) * time.Second,

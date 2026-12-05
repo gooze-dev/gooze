@@ -60,27 +60,14 @@ func (e *FailingTestsError) Error() string {
 // testChecks shares each package's baseline result and overlay test lock
 // between workers.
 type testChecks struct {
-	mu        sync.Mutex
-	pkgs      map[string]*testCheck
-	workspace WorkspaceMode
+	mu   sync.Mutex
+	pkgs map[string]*testCheck
 }
 
 type testCheck struct {
 	once    sync.Once
 	err     error
 	overlay sync.Mutex
-}
-
-func newTestChecks(workspace WorkspaceMode) *testChecks {
-	return &testChecks{pkgs: map[string]*testCheck{}, workspace: workspace}
-}
-
-func (c *testChecks) forMutation(mutation m.Mutation) *testCheck {
-	if mutation.Source.Origin == nil || mutation.Source.Test == nil {
-		return nil
-	}
-
-	return c.forPackage(filepath.Dir(mutation.Source.Origin.FullPath))
 }
 
 func (c *testChecks) forPackage(dir string) *testCheck {
@@ -96,13 +83,6 @@ func (c *testChecks) forPackage(dir string) *testCheck {
 	return entry
 }
 
-// check runs the baseline once; the other workers share its result.
-func (c *testCheck) check(run func() error) error {
-	c.once.Do(func() { c.err = run() })
-
-	return c.err
-}
-
 // checkTests checks that the tests of mutation's package pass without any
 // mutation, under the same timeout as a mutant. A check cut short by the run
 // ending passes, so the mutant reports the cancellation as before.
@@ -112,7 +92,7 @@ func (w *workflow) checkTests(ctx context.Context, check *testCheck, ws Workspac
 		return nil
 	}
 
-	return check.check(func() error {
+	check.once.Do(func() {
 		progress := BaselineCheck{
 			Directory: filepath.Dir(mutation.Source.Origin.FullPath),
 			Package:   packageOf(mutation.Source.Origin.ShortPath),
@@ -146,8 +126,10 @@ func (w *workflow) checkTests(ctx context.Context, check *testCheck, ws Workspac
 			reporter.DisplayBaselineCheck(progress)
 		}
 
-		return err
+		check.err = err
 	})
+
+	return check.err
 }
 
 // adviceOrder lists every advice in the order a run prints them.
