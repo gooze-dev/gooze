@@ -48,7 +48,7 @@ func (t *timingTally) add(pkg string, elapsed time.Duration, timedOut bool) {
 	}
 
 	t.byPkg[pkg] += elapsed
-	if t.byPkg[pkg] > t.timing.SlowestPackageTime {
+	if t.timing.SlowestPackage == "" || t.byPkg[pkg] > t.timing.SlowestPackageTime {
 		t.timing.SlowestPackage, t.timing.SlowestPackageTime = pkg, t.byPkg[pkg]
 	}
 }

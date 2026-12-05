@@ -299,6 +299,10 @@ func TestFormatRunTiming(t *testing.T) {
 			},
 			"Time: 2.3s, testing mutants 1.9s: 0.04s of tests per mutant; slowest package . (0.16s of tests)",
 		},
+		"instant tests": {
+			domain.RunTiming{Elapsed: 40 * time.Millisecond, Testing: 9 * time.Millisecond, TestTime: 50 * time.Microsecond, Tested: 1, SlowestPackage: ".", SlowestPackageTime: 10 * time.Millisecond},
+			"Time: 0.04s, testing mutants <0.01s: <0.01s of tests per mutant; slowest package . (0.01s of tests)",
+		},
 		"one timeout": {
 			domain.RunTiming{
 				Elapsed: 12 * time.Second, Testing: 10 * time.Second, TestTime: 10 * time.Second, Tested: 1,

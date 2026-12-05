@@ -213,12 +213,16 @@ func formatRunTiming(timing domain.RunTiming) string {
 	return text + fmt.Sprintf("; slowest package %s (%s of tests)", timing.SlowestPackage, roundDuration(timing.SlowestPackageTime))
 }
 
-// roundDuration rounds d to whole seconds from 10s on, else to hundredths.
+// roundDuration rounds d to whole seconds from 10s on, else to two
+// significant digits, and says <0.01s below that.
 func roundDuration(d time.Duration) string {
+	switch {
 	// Equivalent: 10s reads "10s" either way.
-	if d >= 10*time.Second { //gooze:ignore comparison
+	case d >= 10*time.Second: //gooze:ignore comparison
 		return d.Round(time.Second).String()
+	case d < 10*time.Millisecond:
+		return "<0.01s"
+	default:
+		return fmt.Sprintf("%.2gs", d.Seconds())
 	}
-
-	return fmt.Sprintf("%.2gs", d.Seconds())
 }

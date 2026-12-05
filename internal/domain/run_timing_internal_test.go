@@ -55,3 +55,12 @@ func TestTimedOut(t *testing.T) {
 		})
 	}
 }
+
+func TestTimingTally_InstantTestsStillNameAPackage(t *testing.T) {
+	var tally timingTally
+
+	tally.add("./a", 0, false)
+	tally.add("./b", 0, false)
+
+	assert.Equal(t, "./a", tally.timing.SlowestPackage)
+}
