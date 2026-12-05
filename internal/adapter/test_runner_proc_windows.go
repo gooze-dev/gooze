@@ -16,8 +16,8 @@ func setProcessGroup(cmd *exec.Cmd) {
 }
 
 // killGroup ends cmd's process tree: go test runs the test binary as its
-// child, which killing go alone would leave running. Killing go afterwards
-// covers a taskkill that failed. It runs once the test's context is canceled,
+// child, which killing go alone would leave running. When taskkill fails, it
+// kills go alone. It runs once the test's context is canceled,
 // so taskkill gets a context of its own.
 //
 //nolint:contextcheck,nolintlint // contextcheck reads this at the callers.
@@ -26,7 +26,9 @@ func killGroup(cmd *exec.Cmd) error {
 	defer cancel()
 
 	pid := strconv.Itoa(cmd.Process.Pid)
-	_ = exec.CommandContext(ctx, "taskkill", "/T", "/F", "/PID", pid).Run() //nolint:gosec // the pid of the go test gooze started.
+	if exec.CommandContext(ctx, "taskkill", "/T", "/F", "/PID", pid).Run() == nil { //nolint:gosec // the pid of the go test gooze started.
+		return nil
+	}
 
 	return cmd.Process.Kill()
 }
