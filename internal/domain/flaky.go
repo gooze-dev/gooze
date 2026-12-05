@@ -21,13 +21,19 @@ func (f FlakyTests) String() string {
 }
 
 // baselineVerdict judges the runs of a package's tests without any mutation:
-// nil when they all pass, the failure when they all fail the same way, any
-// other error first, and a flaky *FailingTestsError, with the tests that
-// failed, when some runs pass and others fail.
+// nil when they all pass; any error other than failing tests first; a run
+// that outgrew the timeout or a limit, which no test skip fixes; the first
+// failure when every run fails; and a flaky *FailingTestsError, with the
+// tests that failed, when some runs pass and others fail.
 func baselineVerdict(pkg string, errs []error) (*FlakyTests, error) {
 	failures, err := failingRuns(errs)
-	if err != nil || len(failures) == 0 || len(failures) == len(errs) {
+	// Equivalent: there are never more failures than runs, so == is >=.
+	if err != nil || len(failures) == 0 || len(failures) == len(errs) { //gooze:ignore comparison
 		return nil, errors.Join(err, firstOf(failures))
+	}
+
+	if slow := slowRun(failures); slow != nil {
+		return nil, slow
 	}
 
 	var tests []string
@@ -43,6 +49,18 @@ func baselineVerdict(pkg string, errs []error) (*FlakyTests, error) {
 	flaky := &FlakyTests{Package: pkg, Tests: tests, Failed: len(failures), Runs: len(errs)}
 
 	return flaky, &FailingTestsError{Package: pkg, Output: failures[0].Output, Flaky: true, FailedRuns: len(failures), Runs: len(errs)}
+}
+
+// slowRun returns the first failure that outgrew the timeout or a limit, or
+// nil.
+func slowRun(failures []*FailingTestsError) error {
+	for _, failing := range failures {
+		if failing.TimedOut || failing.OverMemory || failing.OverDisk {
+			return failing
+		}
+	}
+
+	return nil
 }
 
 // failingRuns returns the failures of errs, or the first error that isn't one.
