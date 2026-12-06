@@ -166,3 +166,12 @@ func TestBuildChecks_LogsTheSubsumedCount(t *testing.T) {
 	(&buildChecks{skipped: map[string]int{}, subsumed: 1}).logSkipped("q.go")
 	assert.Contains(t, logs.String(), `msg="Left out comparison mutants that others subsume" file=q.go count=1`)
 }
+
+func TestPathPackageName(t *testing.T) {
+	for path, want := range map[string]string{
+		`"strings"`: "strings", `"net/url"`: "url", `"github.com/x/y/v2"`: "y", `"gopkg.in/yaml.v3"`: "yaml",
+		`"v2"`: "v2", `"x/v"`: "v", `"x/a2"`: "a2", `"x/w2"`: "w2", `"x/v2a"`: "v2a", `"a/b/c/d/v2"`: "d", `"-x/v2"`: "-x",
+	} {
+		assert.Equal(t, want, pathPackageName(path), path)
+	}
+}

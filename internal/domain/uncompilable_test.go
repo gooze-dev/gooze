@@ -216,4 +216,22 @@ func TestMutagen_BodyKeepsTheLastUseOfAnImport(t *testing.T) {
 
 	alias := "package p\n\nimport str \"strings\"\n\nfunc Up(s string) string {\n\treturn str.ToUpper(s)\n}\n\nfunc Low(s string) string {\n\treturn str.ToLower(s)\n}\n"
 	assert.Len(t, streamWithTypes(t, alias, false, mgen.Body), 4, "an alias is no dot import: both functions keep their two mutants")
+
+	aliasOnce := "package p\n\nimport (\n\tstr \"strings\"\n\t\"fmt\"\n)\n\nfunc Up(s string) string {\n\treturn str.ToUpper(s)\n}\n\nfunc Show(n int) string {\n\treturn fmt.Sprint(n)\n}\n\nfunc Print(n int) string {\n\treturn fmt.Sprint(n)\n}\n"
+	assert.Len(t, streamWithTypes(t, aliasOnce, false, mgen.Body), 4, "Up holds the only use of str")
+
+	renamed := "package p\n\nimport (\n\t\"example.com/go-thing\"\n\t\"fmt\"\n)\n\nfunc Do() int {\n\treturn thing.Do()\n}\n\nfunc Show(n int) string {\n\treturn fmt.Sprint(n)\n}\n\nfunc Print(n int) string {\n\treturn fmt.Sprint(n)\n}\n"
+	assert.Len(t, streamWithTypes(t, renamed, false, mgen.Body), 4, "go-thing's package is thing, used in Do only")
+}
+
+func TestMutagen_BodyOfAFunctionWithoutOne(t *testing.T) {
+	src := "package p\n\nimport _ \"unsafe\"\n\n//go:linkname nanotime runtime.nanotime\nfunc nanotime() int64\n\nfunc Now() int64 {\n\treturn nanotime()\n}\n"
+
+	assert.NotPanics(t, func() { assert.Len(t, streamWithTypes(t, src, false, mgen.Body), 2, "Now's zero and one") })
+}
+
+func TestMutagen_BodyCountsOnlyImports(t *testing.T) {
+	src := "package p\n\nimport \"strings\"\n\nfunc Global() int {\n\treturn client.Do()\n}\n\nfunc Up(s string) string {\n\treturn strings.ToUpper(s)\n}\n"
+
+	assert.Len(t, streamWithTypes(t, src, false, mgen.Body), 2, "client is declared in another file, not imported; Up holds strings' one use")
 }
