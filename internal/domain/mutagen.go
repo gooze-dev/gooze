@@ -140,6 +140,7 @@ func (mg *mutagen) StreamMutationsWith(ctx context.Context, source rpt.Source, o
 		unordered:  mg.unorderedExprs(ctx, source, mutationTypes),
 		comparison: mg.comparisonFacts(ctx, source, mutationTypes),
 	}
+	typed.comparison.Zeros = mg.returnZeros(ctx, source, mutationTypes)
 	typed.comparison.Equivalent = opts.Equivalent
 	typed.comparison.AllReplacements = opts.AllReplacements
 	checks := newBuildChecks(file, fset, typed)
@@ -517,6 +518,7 @@ var mutationGenerators = map[mgen.Type]func(ast.Node, *token.FileSet, []byte, rp
 	mgen.Branch:     mutagens.GenerateBranchMutations,
 	mgen.Statement:  mutagens.GenerateStatementMutations,
 	mgen.Loop:       mutagens.GenerateLoopMutations,
+	mgen.Return:     mutagens.GenerateReturnMutations,
 }
 
 func generateMutationsForNode(
@@ -527,8 +529,11 @@ func generateMutationsForNode(
 	source rpt.Source,
 	facts mutagens.Facts,
 ) []m.Mutation {
-	if mutationType == mgen.Comparison {
+	switch mutationType {
+	case mgen.Comparison:
 		return mutagens.GenerateComparisonMutationsWith(n, fset, content, source, facts)
+	case mgen.Return:
+		return mutagens.GenerateReturnMutationsWith(n, fset, content, source, facts)
 	}
 
 	gen, ok := mutationGenerators[mutationType]

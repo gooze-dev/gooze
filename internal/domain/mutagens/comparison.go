@@ -36,6 +36,9 @@ type Facts struct {
 	// AllReplacements keeps every replacement of a comparison, also the ones
 	// another replacement subsumes (see SufficientComparisons).
 	AllReplacements bool
+	// Zeros holds, by [start, end) offsets, the zero value as code of each
+	// result of a return statement that has one (see the return mutagen).
+	Zeros map[[2]int]string
 }
 
 // The rules that hold a comparison mutant for equivalent, as reports name

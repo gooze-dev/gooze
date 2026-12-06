@@ -326,3 +326,112 @@ func TestExprTypes_SetBuildTagsSelectTheFilesAndTheirImports(t *testing.T) {
 	fromEnv := newTestExprTypes(t)
 	assert.True(t, fromEnv.StringExprs(context.Background(), filepath.Join(dir, "f.go"))[spanOf(t, tagged, "strconv.Itoa(n)")], "without tags of its own it follows GOFLAGS")
 }
+
+func TestExprTypes_ReturnZeros(t *testing.T) {
+	const src = `package p
+
+import (
+	"errors"
+	"strings"
+	"unsafe"
+)
+
+type id int
+
+type node struct{ next *node }
+
+var errEmpty = errors.New("empty")
+
+func Err(err error) error           { return err }
+func Wrapped() (int, error)          { n := 2; _ = n; return n, errors.New("e") }
+func Named(i id) id                  { return i }
+func Text(s string) string           { return s }
+func Lit() string                    { return "text" }
+func Empty() string                  { return "" }
+func Flag(b bool) bool               { return b }
+func Const() int                     { return 5 }
+func True() bool                     { return true }
+func Ptr(n *node) *node              { return n }
+func Slice(s []int) []int            { return s }
+func Map(m map[int]int) map[int]int  { return m }
+func Chan(c chan int) chan int       { return c }
+func Fn(f func()) func()             { return f }
+func Any(v any) any                  { return v }
+func Raw(p unsafe.Pointer) unsafe.Pointer { return p }
+func Nil() error                     { return nil }
+func Struct(n node) node             { return n }
+func Array(a [2]int) [2]int          { return a }
+func Generic[T any](v T) T           { return v }
+func Pair() (int, error)             { return Wrapped() }
+func Bare() (n int)                  { n = 1; return }
+func Only() int                      { n := 2; n++; return n }
+func Assigned() int                  { n := 2; n = 3; return n }
+var limit = 3
+func Limit() int                     { return limit }
+func helper() int                    { return 1 }
+func Call() int                      { return helper() }
+func Clos(x int) func() int          { return func() int { return x } }
+func Bad() int                       { return missing }
+func Pkg() string                    { return strings.ToUpper("a") }
+`
+
+	zeros := newTestExprTypes(t).ReturnZeros(context.Background(), filepath.Join(writeModule(t, map[string]string{"p.go": src}), "p.go"))
+
+	zero := func(fn string, nth int) string { return zeros[resultSpans(t, src, fn)[nth]] }
+
+	for fn, want := range map[string]string{
+		"Err": "nil", "Named": "0", "Text": `""`, "Lit": `""`, "Flag": "false", "Ptr": "nil", "Slice": "nil",
+		"Map": "nil", "Chan": "nil", "Fn": "nil", "Any": "nil", "Raw": "nil",
+	} {
+		assert.Equal(t, want, zero(fn, 0), fn)
+	}
+
+	assert.Equal(t, "0", zero("Wrapped", 0))
+	assert.Equal(t, "nil", zero("Wrapped", 1))
+
+	for _, fn := range []string{"Empty", "Const", "True", "Nil", "Struct", "Array", "Generic", "Pair"} {
+		assert.Empty(t, zero(fn, 0), "%s: already zero, another mutagen's, or no zero literal", fn)
+	}
+
+	assert.Empty(t, zero("Only", 0), "n's only read: without it, n is declared and not used")
+	assert.Empty(t, zero("Assigned", 0), "an assignment doesn't read n")
+	assert.Equal(t, "0", zero("Limit", 0), "a package variable may go unread")
+	assert.Equal(t, "0", zero("Call", 0), "a function may go uncalled")
+	closure := strings.Index(src, "func() int { return x }")
+	assert.Equal(t, "nil", zeros[domain.Span{Start: closure, End: closure + len("func() int { return x }")}], "a returned closure")
+	assert.Empty(t, zero("Bad", 0), "no type")
+
+	inner := strings.Index(src, "return x }")
+	assert.Equal(t, "0", zeros[domain.Span{Start: inner + len("return "), End: inner + len("return x")}], "a return inside a returned closure")
+	assert.Empty(t, zero("Pkg", 0), "strings' only use: without it, the import is unused")
+
+	assert.Len(t, zeros, 18, "a bare return has no result")
+}
+
+// resultSpans returns the spans of the results of the first return statement
+// of function fn in src, a one-line function.
+func resultSpans(t *testing.T, src, fn string) []domain.Span {
+	t.Helper()
+
+	start := strings.Index(src, "func "+fn+"(")
+	if start < 0 {
+		start = strings.Index(src, "func "+fn+"[")
+	}
+
+	require.GreaterOrEqual(t, start, 0, fn)
+
+	ret := start + strings.Index(src[start:], "return ") + len("return ")
+	end := ret + strings.Index(src[ret:], " }")
+
+	var spans []domain.Span
+
+	for offset, result := ret, src[ret:end]; ; {
+		comma := strings.Index(result, ", ")
+		if comma < 0 {
+			return append(spans, domain.Span{Start: offset, End: offset + len(result)})
+		}
+
+		spans = append(spans, domain.Span{Start: offset, End: offset + comma})
+		offset, result = offset+comma+2, result[comma+2:]
+	}
+}

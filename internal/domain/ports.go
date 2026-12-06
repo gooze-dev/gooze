@@ -94,6 +94,10 @@ type ExprTypes interface {
 	// complex numbers, nil, structs, pointers, interfaces and the like. An
 	// expression whose type isn't known is left out.
 	UnorderedExprs(ctx context.Context, file string) map[Span]bool
+	// ReturnZeros returns, by span, the zero value as code (nil, 0, "" or
+	// false) of each result of a return statement of file that isn't zero
+	// already and whose type has one.
+	ReturnZeros(ctx context.Context, file string) map[Span]string
 }
 
 // GoFileAdapter encapsulates Go-specific parsing and scope-detection logic so

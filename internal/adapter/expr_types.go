@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -37,6 +38,9 @@ type ExprTypes struct {
 // fileExprs are the spans of a file's expressions by kind.
 type fileExprs struct {
 	strings, indexed, integers, unordered map[domain.Span]bool
+	// zeros are the zero values, as code, of the results of return
+	// statements (see zeroOf).
+	zeros map[domain.Span]string
 }
 
 // NewExprTypes returns an ExprTypes with nothing checked yet.
@@ -113,6 +117,11 @@ func (e *ExprTypes) UnorderedExprs(ctx context.Context, file string) map[domain.
 	return e.file(ctx, file).unordered
 }
 
+// ReturnZeros implements domain.ExprTypes.
+func (e *ExprTypes) ReturnZeros(ctx context.Context, file string) map[domain.Span]string {
+	return e.file(ctx, file).zeros
+}
+
 // file returns the expressions of file, type-checking its package the first
 // time one of its files is asked for.
 func (e *ExprTypes) file(ctx context.Context, file string) fileExprs {
@@ -144,7 +153,7 @@ func (e *ExprTypes) check(ctx context.Context, dir string) map[string]fileExprs 
 
 	e.loadExports(ctx, dir)
 
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
 	conf := types.Config{Importer: e.importer, Error: func(error) {}}
 	// Errors leave the expressions they touch untyped.
 	_, _ = conf.Check(dir, e.fset, files, info)
@@ -155,14 +164,7 @@ func (e *ExprTypes) check(ctx context.Context, dir string) map[string]fileExprs 
 		start, end := e.fset.Position(expr.Pos()), e.fset.Position(expr.End())
 		span := domain.Span{Start: start.Offset, End: end.Offset}
 
-		f, ok := exprs[start.Filename]
-		if !ok {
-			f = fileExprs{
-				strings: map[domain.Span]bool{}, indexed: map[domain.Span]bool{},
-				integers: map[domain.Span]bool{}, unordered: map[domain.Span]bool{},
-			}
-			exprs[start.Filename] = f
-		}
+		f := fileOf(exprs, start.Filename)
 
 		for _, kind := range []struct {
 			spans map[domain.Span]bool
@@ -174,7 +176,193 @@ func (e *ExprTypes) check(ctx context.Context, dir string) map[string]fileExprs 
 		}
 	}
 
+	addReturnZeros(e.fset, files, info, exprs)
+
 	return exprs
+}
+
+// fileOf returns the expressions of file in exprs, adding them the first time.
+func fileOf(exprs map[string]fileExprs, file string) fileExprs {
+	f, ok := exprs[file]
+	if !ok {
+		f = fileExprs{
+			strings: map[domain.Span]bool{}, indexed: map[domain.Span]bool{},
+			integers: map[domain.Span]bool{}, unordered: map[domain.Span]bool{},
+			zeros: map[domain.Span]string{},
+		}
+		exprs[file] = f
+	}
+
+	return f
+}
+
+// addReturnZeros records the zero value of each result of the return
+// statements of files that has one (see zeroOf).
+func addReturnZeros(fset *token.FileSet, files []*ast.File, info *types.Info, exprs map[string]fileExprs) {
+	reads := countReads(files, info)
+
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			ret, ok := n.(*ast.ReturnStmt)
+			if !ok {
+				return true
+			}
+
+			for _, result := range ret.Results {
+				zero := zeroOf(info.Types[result])
+				if zero == "" || holdsLastRead(result, info, reads) {
+					continue
+				}
+
+				start, end := fset.Position(result.Pos()), fset.Position(result.End())
+				fileOf(exprs, start.Filename).zeros[domain.Span{Start: start.Offset, End: end.Offset}] = zero
+			}
+
+			return true
+		})
+	}
+}
+
+// countReads counts the reads of each local variable and import name of
+// files: the uses go/types records, but for the targets of an assignment or
+// x++, which the compiler doesn't count as using the variable.
+func countReads(files []*ast.File, info *types.Info) map[types.Object]int {
+	written := writtenIdents(files)
+	reads := map[types.Object]int{}
+
+	for id, obj := range info.Uses {
+		if readCounted(obj) && !written[id] {
+			reads[obj]++
+		}
+	}
+
+	return reads
+}
+
+// writtenIdents returns the identifiers that files assign to or increment.
+func writtenIdents(files []*ast.File) map[*ast.Ident]bool {
+	written := map[*ast.Ident]bool{}
+	write := func(expr ast.Expr) {
+		if id, ok := expr.(*ast.Ident); ok {
+			written[id] = true
+		}
+	}
+
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch stmt := n.(type) {
+			case *ast.AssignStmt:
+				for _, lhs := range stmt.Lhs {
+					write(lhs)
+				}
+			case *ast.IncDecStmt:
+				write(stmt.X)
+			}
+
+			return true
+		})
+	}
+
+	return written
+}
+
+// readCounted reports whether the compiler rejects obj when nothing reads
+// it: a local variable or an imported package's name.
+func readCounted(obj types.Object) bool {
+	switch obj := obj.(type) {
+	case *types.PkgName:
+		return true
+	case *types.Var:
+		return obj.Kind() == types.LocalVar
+	default:
+		return false
+	}
+}
+
+// holdsLastRead reports whether expr holds every read of a local variable or
+// import name, so the package wouldn't build without expr.
+func holdsLastRead(expr ast.Expr, info *types.Info, reads map[types.Object]int) bool {
+	inExpr := map[types.Object]int{}
+
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			if obj := info.Uses[id]; readCounted(obj) {
+				inExpr[obj]++
+			}
+		}
+
+		return true
+	})
+
+	for obj, count := range inExpr {
+		// Equivalent mutant: expr's reads are among all of them, so == is >=.
+		if count == reads[obj] { //gooze:ignore comparison
+			return true
+		}
+	}
+
+	return false
+}
+
+// zeroOf returns the zero value, as code, of an expression of type tv: nil,
+// 0, "" or false. It returns "" when the expression is already zero, is a
+// numeric or bool constant (the numbers and boolean mutagens change those),
+// or its type has no zero literal: a struct, an array, a type parameter or
+// several results.
+func zeroOf(tv types.TypeAndValue) string {
+	if tv.Type == nil || tv.IsNil() {
+		return ""
+	}
+
+	if _, ok := tv.Type.(*types.TypeParam); ok {
+		return ""
+	}
+
+	switch t := tv.Type.Underlying().(type) {
+	case *types.Basic:
+		return basicZero(t, tv.Value)
+	case *types.Pointer, *types.Slice, *types.Map, *types.Chan, *types.Signature, *types.Interface:
+		return "nil"
+	default:
+		return ""
+	}
+}
+
+// basicZero is zeroOf for a basic type, value being the expression's
+// constant value or nil.
+func basicZero(t *types.Basic, value constant.Value) string {
+	switch {
+	case has(t, types.IsString):
+		if value != nil && constant.StringVal(value) == "" {
+			return ""
+		}
+
+		return `""`
+	case value != nil:
+		return ""
+	case has(t, types.IsBoolean):
+		return "false"
+	case has(t, types.IsNumeric):
+		return "0"
+	default:
+		return unsafeZero(t)
+	}
+}
+
+// unsafeZero returns nil for unsafe.Pointer, "" for any other basic type.
+func unsafeZero(t *types.Basic) string {
+	switch t.Kind() {
+	case types.UnsafePointer:
+		return "nil"
+	default:
+		return ""
+	}
+}
+
+// has reports whether t has the property info.
+func has(t *types.Basic, info types.BasicInfo) bool {
+	// Equivalent mutant: a bit mask is never negative, so != 0 is > 0.
+	return t.Info()&info != 0 //gooze:ignore comparison
 }
 
 // parse parses the non-test files of dir that the build context selects.
