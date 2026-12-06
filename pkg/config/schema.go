@@ -116,7 +116,7 @@ var diffTestsPolicies = []string{fileValue, "unchanged", offValue}
 func runField() Field {
 	return Field{Name: "run", Kind: KindObject, Doc: "Mutation run settings.", Children: append([]Field{
 		{Name: "parallel", Kind: KindInt, Default: 1, Min: new(1), Doc: "Number of concurrent mutation workers."},
-		{Name: "mutation_timeout", Kind: KindInt, Default: 120, Min: new(1), Doc: "Per-mutation timeout in seconds."},
+		{Name: "mutation_timeout", Kind: KindInt, Default: 120, Min: new(1), Doc: "Per-mutation timeout in seconds; with run.timeout_factor, the most a derived timeout can be."},
 		{Name: "mutation_memory", Kind: KindInt, Default: 0, Init: 1024, Min: new(0), Doc: "Memory limit of a mutation's tests in MiB, all their processes together; above it they are killed and the mutation is reported as a timeout. 0 sets no limit of its own, but the tests of each mutant still stop at half of the memory of the machine or its container, which only a runaway mutant reaches. Linux only."},
 		{Name: "mutation_disk", Kind: KindInt, Default: 0, Init: 1024, Min: new(0), Doc: "Disk space limit of a mutation's tests in MiB, for their temp files and their build; above it they are killed and the mutation is reported as a timeout. 0 is no limit."},
 		{Name: "coverage_profile", Kind: KindString, Default: "", Doc: "Go coverage profile; mutations on uncovered lines are reported as not_covered without running tests."},
@@ -170,8 +170,8 @@ func testRunFields() []Field {
 			Doc: "Which tests run against a mutant: package runs every test of its package; covering runs only those that cover its line, mapped once per package by running each test with a coverage profile, and a line no test covers makes the mutant not covered. It assumes no test depends on what another one leaves behind.",
 		},
 		{
-			Name: "timeout_factor", Kind: KindInt, Default: 5, Min: new(0),
-			Doc: "Derives each package's mutant timeout from how long its tests take without any mutation: this many times as long, at least 10 seconds and at most run.mutation_timeout, so a mutant that loops forever stops early in a fast suite. With run.baseline_runs above 1 the slowest run counts. 0 uses run.mutation_timeout for every mutant.",
+			Name: "timeout_factor", Kind: KindInt, Default: 0, Min: new(0),
+			Doc: "Derives each package's mutant timeout from how long its tests take without any mutation: this many times as long, at least 30 seconds and at most run.mutation_timeout, so a mutant that loops forever stops early in a fast suite. With run.baseline_runs above 1 the slowest run counts. 0, the default, uses run.mutation_timeout for every mutant. The baseline doesn't rebuild a package the build cache holds, while each mutant does, so leave room for the build: 10 or more with -race, cgo or large packages, and more with a high run.parallel. A mutant that times out is stored like any result.",
 		},
 		{
 			Name: "timeout_retries", Kind: KindInt, Default: 0, Min: new(0),

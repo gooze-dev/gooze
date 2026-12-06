@@ -276,3 +276,48 @@ func TestRunRetrying_NoRetryAfterAnErrorALimitOrTheEnd(t *testing.T) {
 	_, _, _ = runRetrying(ctx, ended, mutation, limits)
 	assert.Equal(t, 1, ended.runs, "the run ended")
 }
+
+// deadlineWorkspace checks tests instantly and records the deadline of each
+// mutant's run.
+type deadlineWorkspace struct {
+	deadline time.Time
+}
+
+func (w *deadlineWorkspace) Run(ctx context.Context, mutation m.Mutation) (m.Result, error) {
+	w.deadline, _ = ctx.Deadline()
+
+	return resultForStatus(mutation, rpt.Killed), nil
+}
+
+func (w *deadlineWorkspace) Close(context.Context)                        {}
+func (w *deadlineWorkspace) CheckTests(context.Context, m.Mutation) error { return nil }
+
+// startReporter shows nothing; the rest of Reporter is left nil.
+type startReporter struct{ Reporter }
+
+func (startReporter) DisplayStartingTestInfo(context.Context, m.Mutation, int) {}
+
+func TestRunMutation_TimeoutDerivedFromThePackagesBaseline(t *testing.T) {
+	source := rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go", ShortPath: "a.go"}, Test: &rpt.File{FullPath: "/p/a_test.go"}}
+	mutation := m.Mutation{ID: "a", Type: mgen.Arithmetic, Source: source}
+	w := &workflow{progress: startReporter{}}
+
+	for name, tc := range map[string]struct {
+		factor int
+		want   time.Duration
+	}{
+		"derived": {factor: 5, want: minDerivedTimeout},
+		"off":     {factor: 0, want: time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws := &deadlineWorkspace{}
+			checks := newTestChecks(baselinePolicy{runs: 1, timeoutFactor: tc.factor}, TestSelectionPackage, WorkspaceOverlay)
+
+			started := time.Now()
+			outcome := w.runMutation(context.Background(), ws, checks, mutation, 0, mutantLimits{timeout: time.Hour})
+			require.NoError(t, outcome.err)
+
+			assert.WithinDuration(t, started.Add(tc.want), ws.deadline, 5*time.Second)
+		})
+	}
+}

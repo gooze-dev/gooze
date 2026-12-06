@@ -165,14 +165,21 @@ func (c *testChecks) mutantTimeout(dir string, limit time.Duration) time.Duratio
 }
 
 // minDerivedTimeout is the shortest timeout derived from a baseline time: a
-// mutant also builds its package, which a fast suite's time hides.
-const minDerivedTimeout = 10 * time.Second
+// mutant also rebuilds its package, which a baseline on a warm build cache
+// doesn't.
+const minDerivedTimeout = 30 * time.Second
 
 // derivedTimeout returns factor times baseline, at least minDerivedTimeout
 // and at most limit, or limit when factor or baseline is 0.
 func derivedTimeout(baseline time.Duration, factor int, limit time.Duration) time.Duration {
 	// Equivalent mutant: neither is ever negative, so == 0 is <= 0.
 	if factor == 0 || baseline == 0 { //gooze:ignore comparison
+		return limit
+	}
+
+	// Past limit, or overflowing, factor times baseline is limit.
+	// Equivalent mutant: at limit exactly, the clamp below gives limit too.
+	if baseline > limit/time.Duration(factor) { //gooze:ignore comparison
 		return limit
 	}
 
