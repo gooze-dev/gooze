@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"slices"
 
@@ -89,4 +90,15 @@ func dropStringSubAssign(mutations []m.Mutation, n ast.Node, fset *token.FileSet
 	}
 
 	return mutations
+}
+
+// stringConsts returns the string literals of source no mutant may change and
+// the values of its named case values and composite keys, when a mutagen in
+// types changes literals and the mutagen has type information; otherwise nil.
+func (mg *mutagen) stringConsts(ctx context.Context, source rpt.Source, types []mgen.Type) (map[Span]bool, map[Span]constant.Value) {
+	if mg.types == nil || !slices.Contains(types, mgen.Strings) && !slices.Contains(types, mgen.Numbers) {
+		return nil, nil
+	}
+
+	return mg.types.FixedStrings(ctx, source.Origin.FullPath), mg.types.ConstantValues(ctx, source.Origin.FullPath)
 }

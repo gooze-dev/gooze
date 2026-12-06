@@ -142,6 +142,7 @@ func (mg *mutagen) StreamMutationsWith(ctx context.Context, source rpt.Source, o
 	}
 	typed.comparison.Zeros = mg.returnZeros(ctx, source, mutationTypes)
 	typed.comparison.Calls = mg.callFacts(ctx, source, mutationTypes)
+	typed.fixed, typed.constants = mg.stringConsts(ctx, source, mutationTypes)
 	typed.comparison.Equivalent = opts.Equivalent
 	typed.comparison.AllReplacements = opts.AllReplacements
 	checks := newBuildChecks(file, fset, typed)

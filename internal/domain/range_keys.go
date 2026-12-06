@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"go/constant"
 	"slices"
 
 	"gooze.dev/pkg/gooze/internal/domain/mutagens"
@@ -15,6 +16,11 @@ import (
 type typeInfo struct {
 	strings, integers, unordered map[Span]bool
 	comparison                   mutagens.Facts
+	// fixed are the string literals no mutant may change, and constants the
+	// values of named constants that are case values or composite keys (see
+	// ExprTypes).
+	fixed     map[Span]bool
+	constants map[Span]constant.Value
 }
 
 // comparisonFacts returns what type information tells the comparison

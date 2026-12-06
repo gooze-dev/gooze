@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -42,6 +43,11 @@ type fileExprs struct {
 	zeros map[domain.Span]string
 	// calls are the mutants of each call the call mutagen may make.
 	calls map[domain.Span]domain.CallFact
+	// fixed are the string literals no mutant may change, and constants the
+	// values of the named constants that are case values or composite keys
+	// (see addStringConsts).
+	fixed     map[domain.Span]bool
+	constants map[domain.Span]constant.Value
 }
 
 // NewExprTypes returns an ExprTypes with nothing checked yet.
@@ -123,6 +129,16 @@ func (e *ExprTypes) CallFacts(ctx context.Context, file string) map[domain.Span]
 	return e.file(ctx, file).calls
 }
 
+// FixedStrings implements domain.ExprTypes.
+func (e *ExprTypes) FixedStrings(ctx context.Context, file string) map[domain.Span]bool {
+	return e.file(ctx, file).fixed
+}
+
+// ConstantValues implements domain.ExprTypes.
+func (e *ExprTypes) ConstantValues(ctx context.Context, file string) map[domain.Span]constant.Value {
+	return e.file(ctx, file).constants
+}
+
 // ReturnZeros implements domain.ExprTypes.
 func (e *ExprTypes) ReturnZeros(ctx context.Context, file string) map[domain.Span]string {
 	return e.file(ctx, file).zeros
@@ -184,6 +200,7 @@ func (e *ExprTypes) check(ctx context.Context, dir string) map[string]fileExprs 
 
 	addReturnZeros(e.fset, files, info, exprs)
 	addCallFacts(e.fset, files, info, exprs)
+	addStringConsts(e.fset, files, info, exprs)
 
 	return exprs
 }
@@ -196,6 +213,7 @@ func fileOf(exprs map[string]fileExprs, file string) fileExprs {
 			strings: map[domain.Span]bool{}, indexed: map[domain.Span]bool{},
 			integers: map[domain.Span]bool{}, unordered: map[domain.Span]bool{},
 			zeros: map[domain.Span]string{}, calls: map[domain.Span]domain.CallFact{},
+			fixed: map[domain.Span]bool{}, constants: map[domain.Span]constant.Value{},
 		}
 		exprs[file] = f
 	}

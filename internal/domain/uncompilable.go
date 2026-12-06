@@ -182,6 +182,18 @@ func (c *buildChecks) keepBuilding(mutationType mgen.Type, mutations []m.Mutatio
 	return mutations
 }
 
+// fixedByType reports whether at is in a string literal type information
+// says no mutant may change.
+func (c *buildChecks) fixedByType(at int) bool {
+	for lit := range c.typed.fixed {
+		if lit.contains(at) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // breaksBuild reports whether mutated, a change of content, makes a divisor
 // constant zero, a case value equal to another of its switch, or orders
 // operands without an order.
@@ -201,18 +213,18 @@ func (c *buildChecks) breaksBuild(content, mutated []byte) bool {
 		}
 	}
 
-	if slices.ContainsFunc(c.fixed, func(lit Span) bool { return lit.contains(at) }) {
+	if slices.ContainsFunc(c.fixed, func(lit Span) bool { return lit.contains(at) }) || c.fixedByType(at) {
 		return true
 	}
 
 	return slices.ContainsFunc(c.cases, func(values []Span) bool {
-		return duplicatesCase(values, at, content, mutated)
+		return duplicatesCase(values, at, content, mutated, c.typed.constants)
 	})
 }
 
 // duplicatesCase reports whether mutated, changed at offset at, gives one of
 // the case values the value of another.
-func duplicatesCase(values []Span, at int, content, mutated []byte) bool {
+func duplicatesCase(values []Span, at int, content, mutated []byte, constants map[Span]constant.Value) bool {
 	i := slices.IndexFunc(values, func(value Span) bool { return value.contains(at) })
 	if i < 0 {
 		return false
@@ -224,7 +236,7 @@ func duplicatesCase(values []Span, at int, content, mutated []byte) bool {
 	}
 
 	for j, value := range values {
-		if other, ok := exprValue(content[value.Start:value.End]); ok && j != i && equalValues(changed, other) {
+		if other, ok := valueOf(value, content, constants); ok && j != i && equalValues(changed, other) {
 			return true
 		}
 	}
@@ -241,6 +253,18 @@ func (s Span) contains(offset int) bool {
 // once mutated, which changes it, has changed it, and whether it is known.
 func mutatedValue(s Span, content, mutated []byte) (constant.Value, bool) {
 	return exprValue(mutated[s.Start : s.End+len(mutated)-len(content)])
+}
+
+// valueOf returns the constant value of the expression of content at span:
+// from its text, or from constants when it names one.
+func valueOf(span Span, content []byte, constants map[Span]constant.Value) (constant.Value, bool) {
+	if value, ok := exprValue(content[span.Start:span.End]); ok {
+		return value, true
+	}
+
+	value, ok := constants[span]
+
+	return value, ok
 }
 
 // exprValue returns the constant value of the Go expression src, and whether
