@@ -154,7 +154,9 @@ func mutateLoopBoundary(cond ast.Expr, fset *token.FileSet, content []byte, sour
 	opEnd := opStart + len(original)
 
 	alternatives := getLoopBoundaryAlternatives(binExpr.Op)
-	if len(alternatives) == 0 {
+	// Equivalent mutant: without alternatives the loop below makes no
+	// mutant either.
+	if len(alternatives) == 0 { //gooze:ignore comparison
 		return nil
 	}
 
@@ -171,7 +173,9 @@ func removeLoopBody(body *ast.BlockStmt, fset *token.FileSet, content []byte, so
 	bodyStart, ok1 := offsetForPos(fset, body.Lbrace)
 	bodyEnd, ok2 := offsetForPos(fset, body.Rbrace)
 
-	if !ok1 || !ok2 {
+	// Equivalent mutant: both positions are of one node in one file, so
+	// both are found or neither is.
+	if !ok1 || !ok2 { //gooze:ignore logical
 		return nil
 	}
 
@@ -183,7 +187,9 @@ func removeBranchStatement(stmt *ast.BranchStmt, fset *token.FileSet, content []
 	offset, ok1 := offsetForPos(fset, stmt.Pos())
 	endOffset, ok2 := offsetForPos(fset, stmt.End())
 
-	if !ok1 || !ok2 {
+	// Equivalent mutant: both positions are of one node in one file, so
+	// both are found or neither is.
+	if !ok1 || !ok2 { //gooze:ignore logical
 		return nil
 	}
 
@@ -283,7 +289,9 @@ func removeRecursiveCallExpr(call *ast.CallExpr, fset *token.FileSet, content []
 	offset, ok1 := offsetForPos(fset, call.Pos())
 	endOffset, ok2 := offsetForPos(fset, call.End())
 
-	if !ok1 || !ok2 {
+	// Equivalent mutant: both positions are of one node in one file, so
+	// both are found or neither is.
+	if !ok1 || !ok2 { //gooze:ignore logical
 		return nil
 	}
 

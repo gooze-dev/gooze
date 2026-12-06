@@ -379,3 +379,26 @@ func TestGenerateLoopMutations_RecursionOnlyWhereZeroFits(t *testing.T) {
 	assert.Empty(t, recursive("func fact(n int) (int, error)"), "one 0 can't return two values")
 	assert.Empty(t, recursive("func (c calc) fact(n int) int"), "a method's fact() is another function")
 }
+
+func TestIsLoopBoundaryOp(t *testing.T) {
+	for _, op := range []token.Token{token.LSS, token.LEQ, token.GTR, token.GEQ} {
+		assert.True(t, isLoopBoundaryOp(op), op.String())
+	}
+
+	// The operators around them in token order.
+	for _, op := range []token.Token{token.EQL, token.ASSIGN, token.NOT, token.NEQ, token.DEFINE, token.ADD} {
+		assert.False(t, isLoopBoundaryOp(op), op.String())
+	}
+}
+
+func TestFindRecursiveInExpr_OnlyCallsOfTheFunction(t *testing.T) {
+	src := "A(n) + G(n) + x.F(n) + F(n-1)"
+	fset := token.NewFileSet()
+	expr, err := parser.ParseExprFrom(fset, "e.go", src, 0)
+	require.NoError(t, err)
+
+	mutations := findRecursiveInExpr(expr, "F", fset, []byte(src), rpt.Source{})
+
+	require.Len(t, mutations, 1, "A and G sort around F, and x.F is a method")
+	assert.NotContains(t, string(mutations[0].MutatedCode), "F(n-1)")
+}

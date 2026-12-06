@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	m "gooze.dev/pkg/gooze/internal/model"
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
@@ -93,4 +95,9 @@ func TestIsArithmeticOp(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetArithmeticAlternatives(t *testing.T) {
+	assert.Equal(t, []token.Token{token.ADD, token.SUB, token.MUL, token.QUO}, getArithmeticAlternatives(token.REM), "% is the last of them")
+	assert.Equal(t, []token.Token{token.SUB, token.MUL, token.QUO, token.REM}, getArithmeticAlternatives(token.ADD))
 }

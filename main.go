@@ -10,11 +10,12 @@ import (
 	"gooze.dev/pkg/gooze/internal/adapter/gocache/cacheprog"
 	"gooze.dev/pkg/gooze/internal/controller/cli"
 	"gooze.dev/pkg/gooze/internal/domain"
+	m "gooze.dev/pkg/gooze/internal/model"
 )
 
 func main() {
 	// Equivalent mutant: exit codes are never negative, so != is >.
-	if code := cli.Execute(wire(cli.UI())); code != 0 { //gooze:ignore comparison
+	if code := cli.Execute(wire(cli.UI())); code != int(m.ExitOK) { //gooze:ignore comparison
 		os.Exit(code)
 	}
 }

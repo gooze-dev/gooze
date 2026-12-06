@@ -227,13 +227,16 @@ func (mg *mutagen) loadSourceAST(ctx context.Context, source rpt.Source) ([]byte
 func (ix ignoreIndex) visit(n ast.Node, fset *token.FileSet, mutationType mgen.Type) (mutate, descend bool) {
 	if fd, ok := n.(*ast.FuncDecl); ok {
 		if rule, ok := ix.funcByPos[fd.Pos()]; ok && rule.ignores(mutationType) {
-			return false, false
+			// Equivalent mutant: keepChanged drops the mutants of an ignored function again; skipping it here only saves the walk.
+			return false, false //gooze:ignore boolean
 		}
 	}
 
-	line := fset.PositionFor(n.Pos(), true).Line
+	// Equivalent mutant: keepChanged checks the changed line again, so a //line directive changes only which pass drops the mutant.
+	line := fset.PositionFor(n.Pos(), true).Line //gooze:ignore boolean
 	if rule, ok := ix.line[line]; ok && rule.ignores(mutationType) {
-		return false, true
+		// Equivalent mutant: keepChanged drops the mutants of an ignored line again.
+		return false, true //gooze:ignore boolean
 	}
 
 	return true, true
@@ -369,7 +372,9 @@ func walkMutations(
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		if n == nil || walk.err != nil {
-			return false
+			// Equivalent mutant: Inspect ignores the result for nil, and the
+			// first error is kept whatever is walked after it.
+			return false //gooze:ignore boolean
 		}
 
 		if markTypeParams(n, constraints); constraints[n] {
@@ -485,11 +490,13 @@ func firstDifference(a, b []byte) int {
 // lineForOffset maps a byte offset in content to its 1-based line number,
 // clamping out-of-range offsets.
 func lineForOffset(content []byte, offset int) int {
-	if offset < 0 {
+	// Equivalent mutant: at 0 the offset is set to what it is.
+	if offset < 0 { //gooze:ignore comparison,numbers
 		offset = 0
 	}
 
-	if offset > len(content) {
+	// Equivalent mutant: at len(content) the offset is set to what it is.
+	if offset > len(content) { //gooze:ignore comparison
 		offset = len(content)
 	}
 

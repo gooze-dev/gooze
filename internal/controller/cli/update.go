@@ -27,6 +27,10 @@ var releaseChecker domain.ReleaseChecker
 // started, printed when it ends. It is nil when there is nothing to announce.
 var pendingNotice *domain.UpdateNotice
 
+// updateVersion is the version the update check compares releases with: the
+// build's; tests set it.
+var updateVersion = buildVersion
+
 // buildVersion returns the module version this binary was built from, such as
 // "v1.2.0", or "" when unknown.
 func buildVersion() string {
@@ -44,7 +48,7 @@ func startUpdateCheck(cmd *cobra.Command) {
 		return
 	}
 
-	pendingNotice = checkForUpdate(releaseChecker, buildVersion(), updateNotifier())
+	pendingNotice = checkForUpdate(releaseChecker, updateVersion(), updateNotifier())
 }
 
 // checkForUpdate answers from the cache only, so it never touches the network

@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
+	"runtime/debug"
 	"sync"
 	"testing"
 	"time"
@@ -140,6 +142,7 @@ func TestUpdateCheckEnabled(t *testing.T) {
 	completion.AddCommand(bash)
 
 	assert.True(t, updateCheckEnabled(run))
+	assert.True(t, updateCheckEnabled(&cobra.Command{Use: "cache"}), "sorts ahead of completion but isn't it")
 	assert.False(t, updateCheckEnabled(bash))
 	assert.False(t, updateCheckEnabled(complete))
 
@@ -170,4 +173,84 @@ func TestPrintUpdateNotice(t *testing.T) {
 	cancel()
 	printUpdateNotice(ctx, &buf)
 	assert.Empty(t, buf.String(), "an interrupted command prints nothing")
+}
+
+func TestBuildVersion(t *testing.T) {
+	info, ok := debug.ReadBuildInfo()
+	require.True(t, ok)
+	require.NotEmpty(t, info.Main.Version, "a test binary is (devel)")
+
+	assert.Equal(t, info.Main.Version, buildVersion())
+}
+
+func TestStartUpdateCheck(t *testing.T) {
+	savedChecker, savedVersion, savedNotice := releaseChecker, updateVersion, pendingNotice
+	t.Cleanup(func() { releaseChecker, updateVersion, pendingNotice = savedChecker, savedVersion, savedNotice })
+
+	updateVersion = func() string { return "v1.0.0" }
+	run := &cobra.Command{Use: "run"}
+
+	releaseChecker, pendingNotice = newStubReleases("v1.1.0", true, ""), nil
+	startUpdateCheck(run)
+	require.NotNil(t, pendingNotice, "a newer release is cached")
+	assert.Equal(t, "v1.1.0", pendingNotice.Latest)
+
+	releaseChecker, pendingNotice = nil, nil
+	assert.NotPanics(t, func() { startUpdateCheck(run) }, "no checker wired")
+	assert.Nil(t, pendingNotice)
+
+	viper.Set(config.KeyNoUpdateCheck, true)
+	t.Cleanup(func() { viper.Set(config.KeyNoUpdateCheck, false) })
+
+	releaseChecker, pendingNotice = newStubReleases("v1.1.0", true, ""), nil
+	startUpdateCheck(run)
+	assert.Nil(t, pendingNotice, "opted out")
+}
+
+func TestRefreshRelease(t *testing.T) {
+	notices := func(current, cached, latest string, notifier *recordingNotifier) []domain.UpdateNotice {
+		checker := newStubReleases(cached, false, latest)
+		close(checker.release)
+
+		if notifier == nil {
+			refreshRelease(checker, current, cached, nil)
+
+			return nil
+		}
+
+		refreshRelease(checker, current, cached, notifier)
+
+		return notifier.all()
+	}
+
+	assert.Len(t, notices("v1.0.0", "v1.9.0", "v1.10.0", newRecordingNotifier()), 1, "newer than the cache, though it sorts lower as text")
+	assert.Empty(t, notices("v1.0.0", "v1.10.0", "v1.10.0", newRecordingNotifier()), "the cache told already")
+	assert.Empty(t, notices("v2.0.0", "v1.0.0", "v1.5.0", newRecordingNotifier()), "older than this build")
+	assert.NotPanics(t, func() { notices("v1.0.0", "v1.9.0", "v1.10.0", nil) }, "no running UI")
+}
+
+func TestRefreshRelease_BoundsTheLookup(t *testing.T) {
+	var left time.Duration
+
+	checker := deadlineChecker(func(ctx context.Context) {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+
+		left = time.Until(deadline)
+	})
+
+	refreshRelease(checker, "v1.0.0", "v1.0.0", nil)
+
+	assert.InDelta(t, (10 * time.Second).Seconds(), left.Seconds(), 1, "the lookup gets 10 seconds")
+}
+
+// deadlineChecker is a ReleaseChecker whose Refresh hands its context to see.
+type deadlineChecker func(ctx context.Context)
+
+func (deadlineChecker) Cached() (string, bool) { return "", true }
+
+func (d deadlineChecker) Refresh(ctx context.Context) (string, error) {
+	d(ctx)
+
+	return "", errors.New("offline")
 }

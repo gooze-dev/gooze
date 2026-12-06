@@ -4,9 +4,12 @@ import (
 	"go/token"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/stretchr/testify/require"
 
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
+	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
 
 func TestMutationGenerators_CoverRegistry(t *testing.T) {
@@ -79,4 +82,34 @@ func TestTokenText(t *testing.T) {
 	require.Equal(t, "x", tokenText(token.IDENT, "x"))
 	require.Equal(t, "<=", tokenText(token.LEQ, ""))
 	require.Equal(t, ";", tokenText(token.SEMICOLON, "\n"))
+}
+
+func TestValidateSource(t *testing.T) {
+	require.Error(t, validateSource(rpt.Source{}), "no origin")
+	require.Error(t, validateSource(rpt.Source{Origin: &rpt.File{}}), "no path")
+	require.NoError(t, validateSource(rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go"}}))
+}
+
+func TestValidateAdapters(t *testing.T) {
+	type fsStub struct{ SourceFSAdapter }
+	type goStub struct{ GoFileAdapter }
+	type differStub struct{ Differ }
+
+	full := func() *mutagen {
+		return &mutagen{SourceFSAdapter: fsStub{}, GoFileAdapter: goStub{}, differ: differStub{}}
+	}
+
+	require.NoError(t, validateAdapters(full()))
+
+	noFS, noGo, noDiffer := full(), full(), full()
+	noFS.SourceFSAdapter, noGo.GoFileAdapter, noDiffer.differ = nil, nil, nil
+
+	require.Error(t, validateAdapters(noFS))
+	require.Error(t, validateAdapters(noGo))
+	require.Error(t, validateAdapters(noDiffer))
+}
+
+func TestLineForOffset_AtTheStart(t *testing.T) {
+	assert.Equal(t, 1, lineForOffset([]byte("\nx"), 0), "offset 0 is on the first line, empty as it is")
+	assert.Equal(t, 1, lineForOffset([]byte("\nx"), -3), "clamped to the start")
 }

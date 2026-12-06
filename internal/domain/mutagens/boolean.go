@@ -52,7 +52,8 @@ func isBooleanLiteralV2(name string) bool {
 }
 
 func flipBooleanV2(original string) string {
-	if original == booleanTrue {
+	// Equivalent mutant: original is true or false, and false sorts first, so == is >=.
+	if original == booleanTrue { //gooze:ignore comparison
 		return booleanFalse
 	}
 

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	m "gooze.dev/pkg/gooze/internal/model"
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
@@ -95,4 +97,11 @@ func TestIsBooleanLiteral(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIsBooleanLiteralV2(t *testing.T) {
+	assert.True(t, isBooleanLiteralV2("true"))
+	assert.True(t, isBooleanLiteralV2("false"))
+	assert.False(t, isBooleanLiteralV2("x"), "sorts after true")
+	assert.False(t, isBooleanLiteralV2("ok"))
 }

@@ -170,3 +170,27 @@ func TestDeleteRange(t *testing.T) {
 		assert.Equal(t, "abc", string(deleteRange([]byte("abc"), r[0], r[1])), "an invalid range %v changes nothing", r)
 	}
 }
+
+func TestOffsetForPos_OutsideTheFileSet(t *testing.T) {
+	_, ok := offsetForPos(token.NewFileSet(), token.NoPos)
+	assert.False(t, ok)
+}
+
+func TestReplaceRange_Bounds(t *testing.T) {
+	content := []byte("abcd")
+
+	assert.Equal(t, "xbcd", string(replaceRange(content, 0, 1, "x")), "from the start")
+	assert.Equal(t, "abcx", string(replaceRange(content, 3, 4, "x")), "to the end")
+	assert.Equal(t, "abcd", string(replaceRange(content, -1, 2, "x")), "a start before the content")
+	assert.Equal(t, "abcd", string(replaceRange(content, 3, 2, "x")), "an end before the start")
+	assert.Equal(t, "abcd", string(replaceRange(content, 1, 5, "x")), "an end past the content")
+}
+
+func TestOpCompiles(t *testing.T) {
+	assert.False(t, opCompiles(token.ADD, true, false), "nil takes only == and !=")
+	assert.True(t, opCompiles(token.EQL, true, false))
+	assert.True(t, opCompiles(token.NEQ, true, false))
+	assert.False(t, opCompiles(token.LSS, true, false))
+	assert.True(t, opCompiles(token.ADD, false, true), "strings add")
+	assert.False(t, opCompiles(token.SUB, false, true))
+}
