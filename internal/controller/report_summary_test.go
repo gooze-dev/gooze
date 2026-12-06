@@ -429,3 +429,14 @@ func TestRenderReportSummary_Slowest(t *testing.T) {
 		t.Fatalf("no slowest mutants asked for, no section\noutput:\n%s", output)
 	}
 }
+
+func TestRenderReportSummary_SlowestInABriefSummary(t *testing.T) {
+	summary := sampleReportSummary()
+	summary.Brief = true
+	summary.Slowest = []domain.SlowMutant{{Path: "calc.go", Line: 12, Mutagen: "arithmetic", Duration: 2500 * time.Millisecond}}
+
+	want := "\nSlowest mutants (1):\ncalc.go:12 (arithmetic): 2.5s\n\nMutation score: "
+	if output := renderReportSummary(summary); !strings.Contains(output, want) {
+		t.Fatalf("output missing %q\noutput:\n%s", want, output)
+	}
+}

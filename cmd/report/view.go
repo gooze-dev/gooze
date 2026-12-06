@@ -180,6 +180,10 @@ func (f *viewFlags) check(cmd *cobra.Command) (domain.Gate, error) {
 		return "", err
 	}
 
+	if err := checkSlowest(f.slowest, f.all, format); err != nil {
+		return "", err
+	}
+
 	if len(f.writes) > 0 && f.all {
 		return "", domain.WithExitCode(m.ExitUsage, errors.New("--write writes the summary; --all lists every mutation"))
 	}
@@ -195,6 +199,25 @@ func checkTop(top int, all bool) error {
 	// Equivalent mutant: a negative top is rejected by the case above.
 	case top > 0 && all: //gooze:ignore comparison
 		return domain.WithExitCode(m.ExitUsage, errors.New("--top limits the per-file summary; --all lists every mutation"))
+	default:
+		return nil
+	}
+}
+
+// checkSlowest rejects a negative --slowest, and --slowest where no text
+// summary lists the slowest mutants: --all, and the formats that write
+// something else.
+func checkSlowest(slowest int, all bool, format domain.ViewFormat) error {
+	switch {
+	case slowest < 0:
+		return domain.WithExitCode(m.ExitUsage, fmt.Errorf("--slowest must be 0 (none) or more, got %d", slowest))
+	// Equivalent mutant: a negative value is rejected by the case above.
+	case slowest == 0: //gooze:ignore comparison
+		return nil
+	case all:
+		return domain.WithExitCode(m.ExitUsage, errors.New("--slowest adds to the per-file summary; --all lists every mutation"))
+	case writesOutput[format] && format != domain.FormatGitHub:
+		return domain.WithExitCode(m.ExitUsage, fmt.Errorf("--slowest adds to the text summary; --format %s writes none", format))
 	default:
 		return nil
 	}

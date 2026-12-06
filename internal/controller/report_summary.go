@@ -38,6 +38,8 @@ func renderReportSummary(summary domain.ReportSummary) string {
 	}
 
 	if summary.Brief {
+		writeSlowest(&out, summary, section)
+
 		return writeScore(&out, summary)
 	}
 
@@ -55,16 +57,23 @@ func renderReportSummary(summary domain.ReportSummary) string {
 		})
 	}
 
-	if len(summary.Slowest) > 0 {
-		out.WriteString("\n")
-		section.list("slowest", fmt.Sprintf("Slowest mutants (%d):", len(summary.Slowest)), func() {
-			for _, mutant := range summary.Slowest {
-				fmt.Fprintf(&out, "%s:%d (%s): %s\n", mutant.Path, mutant.Line, mutant.Mutagen, roundDuration(mutant.Duration))
-			}
-		})
-	}
+	writeSlowest(&out, summary, section)
 
 	return writeScore(&out, summary)
+}
+
+// writeSlowest lists the slowest mutants, when the view asked for them.
+func writeSlowest(out *strings.Builder, summary domain.ReportSummary, section logSection) {
+	if len(summary.Slowest) == 0 {
+		return
+	}
+
+	out.WriteString("\n")
+	section.list("slowest", fmt.Sprintf("Slowest mutants (%d):", len(summary.Slowest)), func() {
+		for _, mutant := range summary.Slowest {
+			fmt.Fprintf(out, "%s:%d (%s): %s\n", mutant.Path, mutant.Line, mutant.Mutagen, roundDuration(mutant.Duration))
+		}
+	})
 }
 
 // writeScore ends a report summary with the mutation score and the hint, and

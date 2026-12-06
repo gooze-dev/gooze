@@ -82,13 +82,17 @@ func TestReportView_SummaryUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		"all":         {args: []string{"--summary", "--all"}, want: "--summary shortens the per-file summary; --all lists every mutation"},
-		"by-line":     {args: []string{"--summary", "--by-line"}, want: "--summary lists no survivors to group by line"},
-		"sarif":       {args: []string{"--summary", "--format", "sarif"}, want: "--summary shortens the text summary; --format sarif writes none"},
-		"top":         {args: []string{"--top", "-1"}, want: "--top must be 0 (every file) or more, got -1"},
-		"top, all":    {args: []string{"--top", "3", "--all"}, want: "--top limits the per-file summary; --all lists every mutation"},
-		"top 1, all":  {args: []string{"--top", "1", "--all"}, want: "--top limits the per-file summary; --all lists every mutation"},
-		"codeclimate": {args: []string{"--summary", "--format", "codeclimate"}, want: "--summary shortens the text summary; --format codeclimate writes none"},
+		"all":                  {args: []string{"--summary", "--all"}, want: "--summary shortens the per-file summary; --all lists every mutation"},
+		"by-line":              {args: []string{"--summary", "--by-line"}, want: "--summary lists no survivors to group by line"},
+		"sarif":                {args: []string{"--summary", "--format", "sarif"}, want: "--summary shortens the text summary; --format sarif writes none"},
+		"top":                  {args: []string{"--top", "-1"}, want: "--top must be 0 (every file) or more, got -1"},
+		"top, all":             {args: []string{"--top", "3", "--all"}, want: "--top limits the per-file summary; --all lists every mutation"},
+		"top 1, all":           {args: []string{"--top", "1", "--all"}, want: "--top limits the per-file summary; --all lists every mutation"},
+		"codeclimate":          {args: []string{"--summary", "--format", "codeclimate"}, want: "--summary shortens the text summary; --format codeclimate writes none"},
+		"slowest":              {args: []string{"--slowest", "-1"}, want: "--slowest must be 0 (none) or more, got -1"},
+		"slowest, all":         {args: []string{"--slowest", "1", "--all"}, want: "--slowest adds to the per-file summary; --all lists every mutation"},
+		"slowest, sarif":       {args: []string{"--slowest", "1", "--format", "sarif"}, want: "--slowest adds to the text summary; --format sarif writes none"},
+		"slowest, codeclimate": {args: []string{"--slowest", "1", "--format", "codeclimate"}, want: "--slowest adds to the text summary; --format codeclimate writes none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stubShowPrefix(t, "", nil)
@@ -116,4 +120,12 @@ func TestReportView_Gate(t *testing.T) {
 	err := execReport(t, deps, "view", "--gate", "changed")
 	require.EqualError(t, err, `invalid --gate "changed": must be one of auto, diff, total, none`)
 	assert.Equal(t, m.ExitUsage, codeOf(err))
+}
+
+func TestReportView_Slowest(t *testing.T) {
+	stubShowPrefix(t, "", nil)
+
+	assert.Equal(t, 3, viewArgsFor(t, "--slowest", "3").Slowest)
+	assert.Equal(t, 1, viewArgsFor(t, "--slowest", "1", "--format", "github").Slowest, "the GitHub format holds the text summary")
+	assert.Zero(t, viewArgsFor(t).Slowest)
 }
