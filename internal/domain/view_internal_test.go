@@ -200,3 +200,25 @@ func TestSummarizeView_Stats(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, summary.Stats, "not asked for")
 }
+
+func TestSummarizeView_PseudoTested(t *testing.T) {
+	source := rpt.Source{Origin: &rpt.File{ShortPath: "a.go", FullPath: "/p/a.go", Hash: "a"}}
+	reports, err := pkg.FromSlice([]m.Report{
+		{Source: source, Line: 3, Result: m.Result{mgen.Body: {{MutationID: "1", Status: rpt.Survived}}}},
+		{Source: source, Line: 3, Result: m.Result{mgen.Body: {{MutationID: "2", Status: rpt.Survived}}}},
+		{Source: source, Line: 9, Result: m.Result{mgen.Body: {{MutationID: "3", Status: rpt.Survived}, {MutationID: "4", Status: rpt.Killed}}}},
+		{Source: source, Line: 12, Result: m.Result{mgen.Body: {{MutationID: "5", Status: rpt.NotCovered}}}},
+		{Source: source, Line: 15, Result: m.Result{mgen.Arithmetic: {{MutationID: "6", Status: rpt.Survived}}}},
+	})
+	require.NoError(t, err)
+
+	summary, err := summarizeView(reports, summaryOptions{names: newFuncCache(context.Background(), lineFuncs{"a.go": {3: "Add"}})})
+	require.NoError(t, err)
+
+	assert.Equal(t, []PseudoTested{{Path: "a.go", Line: 3, Function: "Add", Mutants: 2}}, summary.PseudoTested,
+		"every body mutant of Add survived; one of line 9 was killed, line 12's ran no test, line 15 has no body mutant")
+
+	summary, err = summarizeView(reports, summaryOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []PseudoTested{{Path: "a.go", Line: 3, Mutants: 2}}, summary.PseudoTested, "without names")
+}

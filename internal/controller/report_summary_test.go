@@ -496,3 +496,26 @@ func lineWith(output, text string) string {
 
 	return ""
 }
+
+func TestRenderReportSummary_PseudoTested(t *testing.T) {
+	summary := sampleReportSummary()
+	summary.PseudoTested = []domain.PseudoTested{
+		{Path: "calc.go", Line: 3, Function: "Add", Mutants: 2},
+		{Path: "calc.go", Line: 9, Mutants: 1},
+	}
+
+	output := renderReportSummary(summary)
+
+	want := "Pseudo-tested functions (2): every body mutant survived\ncalc.go:3 Add (2 mutants)\ncalc.go:9 (1 mutant)\n"
+	if !strings.Contains(output, want) {
+		t.Fatalf("output missing %q\noutput:\n%s", want, output)
+	}
+
+	if strings.Index(output, "Pseudo-tested") > strings.Index(output, "Survived") && strings.Contains(output, "Survived") {
+		t.Fatalf("pseudo-tested functions come ahead of single survivors\noutput:\n%s", output)
+	}
+
+	if output := renderReportSummary(sampleReportSummary()); strings.Contains(output, "Pseudo-tested") {
+		t.Fatalf("none, no section\noutput:\n%s", output)
+	}
+}
