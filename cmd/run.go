@@ -3,9 +3,10 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
+
+	"gooze.dev/pkg/gooze/internal/adapter"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -88,6 +89,11 @@ func newRunCmd() *cobra.Command {
 			minimums, err := runThresholds(cmd, estimateArgs.Diff != "", thresholds, diffThresholds)
 			if err != nil {
 				return err
+			}
+
+			// Only the mutants' tests ignore the overlay under coverage.
+			if err := domain.CheckGoFlags(adapter.GoFlags(cmd.Context())); err != nil {
+				return usageError(err)
 			}
 
 			testArgs := runTestArgs(estimateArgs, shardIndex, totalShards, minimums)
@@ -216,10 +222,6 @@ func runScanArgs(args []string) (domain.EstimateArgs, []string, error) {
 
 	testFlags, err := domain.ParseTestFlags(viper.GetStringSlice(config.KeyRunTestFlags))
 	if err != nil {
-		return estimateArgs, nil, usageError(err)
-	}
-
-	if err := domain.CheckGoFlags(os.Getenv("GOFLAGS")); err != nil {
 		return estimateArgs, nil, usageError(err)
 	}
 

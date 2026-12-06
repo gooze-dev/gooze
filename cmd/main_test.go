@@ -17,6 +17,10 @@ func TestMain(m *testing.M) {
 		}
 	}
 
+	// GOFLAGS, also from go env -w, reaches every run's checks.
+	_ = os.Setenv("GOENV", "off")
+	_ = os.Setenv("GOFLAGS", "")
+
 	os.Exit(m.Run())
 }
 
