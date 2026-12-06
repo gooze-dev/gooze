@@ -321,3 +321,57 @@ func TestMutagen_NumbersSkipsDuplicateCasesThroughConstants(t *testing.T) {
 
 	assert.NotContains(t, changedLines(streamWithTypes(t, src, true, mgen.Numbers)), "case 1:", "2 -> 1 would duplicate case one")
 }
+
+// branchUnusedSrc has clauses and blocks that hold the only read of a
+// variable declared outside them, or the only use of an import.
+const branchUnusedSrc = `package p
+
+import "strings"
+
+func Kind(n int, s string) string {
+	x := s + "!"
+	switch n {
+	case 1:
+		return x
+	case 2:
+		return "two"
+	}
+
+	return ""
+}
+
+func Up(ok bool, s string) string {
+	if ok {
+		return strings.ToUpper(s)
+	}
+
+	return s
+}
+
+func Both(n int, s string) string {
+	y := s + "?"
+	switch n {
+	case 1:
+		return y
+	}
+
+	return y
+}
+`
+
+func TestMutagen_BranchKeepsTheLastReadOfAVariable(t *testing.T) {
+	var removedTwo, removedY bool
+
+	for _, mutation := range streamWithTypes(t, branchUnusedSrc, false, mgen.Branch) {
+		code := string(mutation.MutatedCode)
+
+		assert.Contains(t, code, "return x", "case 1 holds x's only read")
+		assert.Contains(t, code, "strings.ToUpper(s)", "the if block holds strings' only use")
+
+		removedTwo = removedTwo || !strings.Contains(code, `return "two"`)
+		removedY = removedY || strings.Count(code, "return y") == 1
+	}
+
+	assert.True(t, removedTwo, "case 2 can go")
+	assert.True(t, removedY, "y is read after the switch too")
+}
