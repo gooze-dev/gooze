@@ -22,7 +22,7 @@ import (
 func TestMutagen_GenerateMutation_ArithmeticBasic(t *testing.T) {
 	mg := newTestMutagen()
 
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "basic", "main.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "basic", "main.go"))
 	original := readFileBytes(t, m.Path(source.Origin.FullPath))
 
 	mutations, err := mg.GenerateMutation(context.Background(), source, mgen.Arithmetic)
@@ -65,7 +65,7 @@ func TestMutagen_GenerateMutation_ArithmeticBasic(t *testing.T) {
 func TestMutagen_GenerateMutation_BooleanLiterals(t *testing.T) {
 	mg := newTestMutagen()
 
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "boolean", "main.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "boolean", "main.go"))
 	original := readFileBytes(t, m.Path(source.Origin.FullPath))
 
 	mutations, err := mg.GenerateMutation(context.Background(), source, mgen.Boolean)
@@ -113,7 +113,7 @@ func TestMutagen_GenerateMutation_BooleanLiterals(t *testing.T) {
 func TestMutagen_GenerateMutation_DefaultTypes(t *testing.T) {
 	mg := newTestMutagen()
 
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "basic", "main.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "basic", "main.go"))
 	mutations, err := mg.GenerateMutation(context.Background(), source)
 	if err != nil {
 		t.Fatalf("GenerateMutation failed: %v", err)
@@ -127,7 +127,7 @@ func TestMutagen_GenerateMutation_DefaultTypes(t *testing.T) {
 func TestMutagen_GenerateMutation_InvalidType(t *testing.T) {
 	mg := newTestMutagen()
 
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "basic", "main.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "basic", "main.go"))
 	_, err := mg.GenerateMutation(context.Background(), source, mgen.Type{Name: "invalid", Version: 1})
 	if err == nil {
 		t.Fatalf("expected error for invalid mutation type")
@@ -146,7 +146,7 @@ func TestMutagen_GenerateMutation_InvalidSource(t *testing.T) {
 func TestMutagen_GenerateMutation_Ignore_FileLevel_ByMutagenName(t *testing.T) {
 	mg := newTestMutagen()
 
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "ignore", "file_ignore.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "ignore", "file_ignore.go"))
 
 	mutationsArithmetic, err := mg.GenerateMutation(context.Background(), source, mgen.Arithmetic)
 	if err != nil {
@@ -168,7 +168,7 @@ func TestMutagen_GenerateMutation_Ignore_FileLevel_ByMutagenName(t *testing.T) {
 func TestMutagen_GenerateMutation_Ignore_FunctionLevel_AllMutagens(t *testing.T) {
 	mg := newTestMutagen()
 
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "ignore", "func_ignore.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "ignore", "func_ignore.go"))
 
 	mutations, err := mg.GenerateMutation(context.Background(), source, mgen.Arithmetic)
 	if err != nil {
@@ -185,7 +185,7 @@ func TestMutagen_GenerateMutation_Ignore_FunctionLevel_AllMutagens(t *testing.T)
 func TestMutagen_GenerateMutation_Ignore_LineLevel_TrailingComment_ByMutagenName(t *testing.T) {
 	mg := newTestMutagen()
 
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "ignore", "line_ignore.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "ignore", "line_ignore.go"))
 
 	mutations, err := mg.GenerateMutation(context.Background(), source, mgen.Arithmetic)
 	if err != nil {
@@ -229,7 +229,7 @@ func newTestMutagen() domain.Mutagen {
 func TestMutagen_AttributesLineNumbers(t *testing.T) {
 	mg := newTestMutagen()
 
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "boolean", "main.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "boolean", "main.go"))
 
 	mutations, err := mg.GenerateMutation(context.Background(), source, mgen.Boolean)
 	require.NoError(t, err)
@@ -242,7 +242,7 @@ func TestMutagen_AttributesLineNumbers(t *testing.T) {
 	}
 	sort.Ints(lines)
 
-	// true@7, false@8, and true/false@18 in examples/boolean/main.go.
+	// true@7, false@8, and true/false@18 in testdata/examples/boolean/main.go.
 	require.Equal(t, []int{7, 8, 18, 18}, lines)
 }
 
@@ -256,7 +256,7 @@ func (d *countingDiffer) Diff(original, mutated []byte) []byte {
 func TestMutagen_StreamMutations_BuildsMutationsLazily(t *testing.T) {
 	differ := &countingDiffer{}
 	mg := domain.NewMutagen(adapter.NewLocalGoFileAdapter(), adapter.NewLocalSourceFSAdapter(), differ)
-	source := makeSourceV2(t, filepath.Join("..", "..", "examples", "basic", "main.go"))
+	source := makeSourceV2(t, filepath.Join("..", "..", "testdata", "examples", "basic", "main.go"))
 
 	all, err := newTestMutagen().GenerateMutation(context.Background(), source, mgen.Arithmetic)
 	require.NoError(t, err)
