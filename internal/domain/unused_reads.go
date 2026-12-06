@@ -236,18 +236,15 @@ func identifiers(code []byte) map[string]bool {
 	// comments are no identifiers.
 	s.Init(fset.AddFile("", -1, len(code)), code, nil, 0) //gooze:ignore numbers,unary
 
-	for {
-		_, tok, lit := s.Scan()
-		if tok == token.EOF {
-			return names
-		}
-
+	for _, tok, lit := s.Scan(); tok != token.EOF; _, tok, lit = s.Scan() {
 		// Equivalent mutant: below IDENT, only an illegal token has a literal,
 		// which no read is named.
 		if tok == token.IDENT { //gooze:ignore comparison
 			names[lit] = true
 		}
 	}
+
+	return names
 }
 
 // identExprs returns ids as expressions.
