@@ -222,3 +222,14 @@ func TestTestChecks_SelectTestsInADiffRunMarksUncoveredLines(t *testing.T) {
 		assert.Equal(t, []bool{true}, ws.perTest)
 	})
 }
+
+func TestTestArgs_MapsDiffCoverage(t *testing.T) {
+	diff := func(diff string, on bool) TestArgs {
+		return TestArgs{EstimateArgs: EstimateArgs{Diff: diff}, DiffCoverage: on}
+	}
+
+	assert.True(t, diff("origin/main", true).mapsDiffCoverage())
+	assert.False(t, diff("", true).mapsDiffCoverage(), "a full run")
+	assert.False(t, diff("origin/main", false).mapsDiffCoverage(), "turned off")
+	assert.False(t, diff("", false).mapsDiffCoverage())
+}

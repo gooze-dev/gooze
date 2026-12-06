@@ -229,3 +229,9 @@ func (c *testChecks) coverageOf(dir string, read func() *TestCoverage) *TestCove
 
 	return entry.coverage
 }
+
+// mapsDiffCoverage reports whether a run maps which changed lines no test
+// runs: a --diff run with run.diff_coverage.
+func (args TestArgs) mapsDiffCoverage() bool {
+	return args.Diff != "" && args.DiffCoverage
+}
