@@ -98,7 +98,6 @@ linters:
     generated: lax
     paths:
     - .*_test\.go$
-    - examples
 
 formatters:
   enable:

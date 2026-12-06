@@ -239,7 +239,7 @@ func TestFileLayout(t *testing.T) {
 		}
 
 		name := d.Name()
-		if d.IsDir() && file != "." && (name == "testdata" || name == "examples" || name == "vendor" || strings.HasPrefix(name, ".")) {
+		if d.IsDir() && file != "." && (name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".")) {
 			return fs.SkipDir
 		}
 

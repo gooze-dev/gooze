@@ -29,7 +29,7 @@ func TestGenerateStatementMutations_AssignmentDeletion(t *testing.T) {
 }
 
 func TestGenerateStatementMutations_ExpressionDeletion(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "..", "examples", "statement", "main.go")
+	examplePath := filepath.Join("..", "..", "..", "testdata", "examples", "statement", "main.go")
 	content, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("failed to read example file: %v", err)
@@ -79,7 +79,7 @@ func TestGenerateStatementMutations_ExpressionDeletion(t *testing.T) {
 }
 
 func TestGenerateStatementMutations_DeferDeletion(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "..", "examples", "statement", "main.go")
+	examplePath := filepath.Join("..", "..", "..", "testdata", "examples", "statement", "main.go")
 	content, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("failed to read example file: %v", err)
@@ -122,7 +122,7 @@ func TestGenerateStatementMutations_DeferDeletion(t *testing.T) {
 }
 
 func TestGenerateStatementMutations_GoDeletion(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "..", "examples", "statement", "main.go")
+	examplePath := filepath.Join("..", "..", "..", "testdata", "examples", "statement", "main.go")
 	content, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("failed to read example file: %v", err)
@@ -165,7 +165,7 @@ func TestGenerateStatementMutations_GoDeletion(t *testing.T) {
 }
 
 func TestGenerateStatementMutations_SendStatementDeletion(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "..", "examples", "statement", "main.go")
+	examplePath := filepath.Join("..", "..", "..", "testdata", "examples", "statement", "main.go")
 	content, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("failed to read example file: %v", err)
@@ -208,7 +208,7 @@ func TestGenerateStatementMutations_SendStatementDeletion(t *testing.T) {
 }
 
 func TestGenerateStatementMutations_OnlyDeletions(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "..", "examples", "statement", "main.go")
+	examplePath := filepath.Join("..", "..", "..", "testdata", "examples", "statement", "main.go")
 	content, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("failed to read example file: %v", err)

@@ -9,7 +9,7 @@ SEMGREP_VERSION := 1.181.0
 # Default benchtime for benchmarks run via `make test`.
 BENCHTIME ?= 100ms
 
-# Whitelisted packages (exclude examples explicitly)
+# Whitelisted packages
 PKG_WHITELIST :=  ./cmd/... ./internal/... ./pkg/...
 # Same tree as PKG_WHITELIST, as plain paths for tools that do not understand `/...`.
 SEMGREP_TARGETS := ./cmd ./internal ./pkg main.go
@@ -63,7 +63,7 @@ semgrep:
 	@semgrep scan --config .semgrep/ --config p/golang --error --disable-version-check --quiet $(SEMGREP_TARGETS)
 
 test:
-	@packages=$$(go list $(PKG_WHITELIST) | grep -v '/mocks$$' | grep -v '/examples/'); \
+	@packages=$$(go list $(PKG_WHITELIST) | grep -v '/mocks$$'); \
 	coverpkgs=$$(echo "$$packages" | paste -sd, -); \
 	go test -bench=. -benchtime=$(BENCHTIME) -coverpkg="$$coverpkgs" $$packages -coverprofile=coverage.out -cover; \
 	go tool cover -html=coverage.out -o coverage.html
