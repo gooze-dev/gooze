@@ -136,6 +136,7 @@ func TestGenerateConcurrencyMutations_PairsThatMustStay(t *testing.T) {
 		"a read unlock later":               "s.mu.Lock()\ndefer s.mu.Unlock()\nif n > 0 {\ns.mu.RUnlock()\n}",
 		"a read lock later":                 "s.mu.Lock()\ndefer s.mu.Unlock()\nif n > 0 {\ns.mu.RLock()\n}",
 		"a lock later":                      "s.mu.Lock()\ndefer s.mu.Unlock()\nif n > 0 {\ns.mu.Lock()\n}",
+		"a wait in between":                 "s.c.L.Lock()\nfor n > 0 {\ns.c.Wait()\n}\ns.c.L.Unlock()",
 		"a mutex in a variable":             "var mu sync.Mutex\nmu.Lock()\nn++\nmu.Unlock()\n_ = &mu",
 		"a deferred unlock, then an unlock": "s.mu.Lock()\ndefer s.mu.Unlock()\ns.mu.Unlock()\nn++\ns.mu.Lock()",
 		"a local mutex used only there":     "var mu sync.Mutex\nmu.Lock()\nn++\nmu.Unlock()",
@@ -145,6 +146,7 @@ func TestGenerateConcurrencyMutations_PairsThatMustStay(t *testing.T) {
 
 	for name, body := range map[string]string{
 		"another receiver in between": "s.mu.Lock()\ns.other.Lock()\nn++\ns.mu.Unlock()",
+		"another receiver before it":  "s.mu.Lock()\ns.a.Lock()\nn++\ns.mu.Unlock()",
 		"another call in between":     "s.mu.Lock()\nf()\ns.mu.Unlock()",
 		"another method in between":   "s.mu.Lock()\ns.mu.String()\ns.mu.Unlock()",
 	} {
