@@ -200,3 +200,7 @@ func TestMemoryOf(t *testing.T) {
 	assert.Equal(t, int64(1), memoryOf(100, 1))
 	assert.Equal(t, int64(100), memoryOf(100, 9223372036854771712), "a cgroup v1 without a limit")
 }
+
+func TestMemoryLimitEnforced(t *testing.T) {
+	assert.True(t, MemoryLimitEnforced, "Linux enforces run.mutation_memory")
+}
