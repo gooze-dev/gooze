@@ -141,10 +141,14 @@ type user struct {
 
 var names = map[string]int{"": 0, "a": 1}
 
+var ids = map[int]string{0: "zero", 1: ""}
+
+const greeting = "hi"
+
 func Greet(n int, s string) (string, byte) {
 	switch s {
 	case "":
-		return "none", "xyz"[1]
+		return "none", "xyz"[1:][0]
 	case "b":
 		return fmt.Sprintf("%d", n), 0
 	}
@@ -155,12 +159,23 @@ func Greet(n int, s string) (string, byte) {
 
 func TestMutagen_StringsSkipsLiteralsThatMustStay(t *testing.T) {
 	want := []string{
-		`case "gooze":`,                                  // "" -> "gooze"; "b" -> "" would duplicate case ""
-		`return "", "xyz"[1]`,                            // "xyz" stays: ""[1] doesn't build
+		`case "gooze":`,           // "" -> "gooze"; "b" -> "" would duplicate case ""
+		`return "", "xyz"[1:][0]`, // "xyz" stays: ""[1:] doesn't build
+		`var ids = map[int]string{0: "", 1: ""}`,
+		`var ids = map[int]string{0: "zero", 1: "gooze"}`,
+		`const greeting = ""`,
 		`return ""` + ", 0",                              // the raw string
 		`return fmt.Sprintf("", n), 0`,                   // a format string too
 		`var names = map[string]int{"gooze": 0, "a": 1}`, // "a" -> "" would duplicate the key ""
 	}
 
 	assert.ElementsMatch(t, want, changedLines(streamWithTypes(t, stringsSrc, false, mgen.Strings)))
+}
+
+func TestMutagen_NumbersSkipsDuplicateKeys(t *testing.T) {
+	assert.Equal(t, []string{
+		`var ids = map[int]string{0: "zero", 1: ""}`,
+		`var ids = map[int]string{1: "zero", 2: ""}`,
+	}, changedLines(streamWithTypes(t, "package p\n\nvar ids = map[int]string{0: \"zero\", 2: \"\"}\n", false, mgen.Numbers)),
+		"2 -> 0 would duplicate the key 0")
 }
