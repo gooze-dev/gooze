@@ -34,6 +34,11 @@ type buildChecks struct {
 	// there.
 	unordered map[int]bool
 	skipped   map[string]int
+	// selectors counts the uses of each name the file doesn't declare as x
+	// in x.f: an import's name among them. dotImport is set when the file
+	// imports a package with ".", whose uses can't be counted.
+	selectors map[string]int
+	dotImport bool
 	// subsumed counts the comparison mutants subsumption left out.
 	subsumed int
 }
@@ -43,6 +48,7 @@ type buildChecks struct {
 // are known to be integer ones, and no operand is known to have no order.
 func newBuildChecks(file *ast.File, fset *token.FileSet, typed typeInfo) *buildChecks {
 	checks := &buildChecks{typed: typed, fset: fset, unordered: map[int]bool{}, skipped: map[string]int{}}
+	checks.selectors, checks.dotImport = selectorNames(file), hasDotImport(file)
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
@@ -158,6 +164,11 @@ func stringLit(expr ast.Expr) *ast.BasicLit {
 // keepBuilding drops the mutants of n that can't build and counts them.
 func (c *buildChecks) keepBuilding(mutationType mgen.Type, mutations []m.Mutation, n ast.Node, fset *token.FileSet, content []byte) []m.Mutation {
 	before := len(mutations)
+
+	if fn, ok := n.(*ast.FuncDecl); ok && mutationType == mgen.Body && c.bodyHoldsLastUse(fn) {
+		mutations = nil
+	}
+
 	mutations = dropStringOps(mutationType, mutations, n, fset, content, c.typed.strings)
 	mutations = slices.DeleteFunc(mutations, func(mutation m.Mutation) bool {
 		return c.breaksBuild(content, mutation.MutatedCode)
@@ -352,4 +363,51 @@ func (c *buildChecks) logSkipped(file string) {
 	if c.subsumed > 0 { //gooze:ignore comparison
 		slog.Debug("Left out comparison mutants that others subsume", "file", file, "count", c.subsumed)
 	}
+}
+
+// bodyHoldsLastUse reports whether fn's body holds every use of a name the
+// file doesn't declare, such as an import's, so the file wouldn't build
+// without it, or the file has a dot import, whose uses can't be told.
+func (c *buildChecks) bodyHoldsLastUse(fn *ast.FuncDecl) bool {
+	if c.dotImport {
+		return true
+	}
+
+	for name, uses := range selectorNames(fn.Body) {
+		// Equivalent mutant: the body's uses are among the file's, so == is >=.
+		if uses == c.selectors[name] { //gooze:ignore comparison
+			return true
+		}
+	}
+
+	return false
+}
+
+// selectorNames counts the uses of each identifier x of node in x.f that
+// resolves to nothing in its file, as an import's name.
+func selectorNames(node ast.Node) map[string]int {
+	names := map[string]int{}
+
+	ast.Inspect(node, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil {
+				// Equivalent mutant: counting down counts both the body and the
+				// file down alike.
+				names[id.Name]++ //gooze:ignore increment
+			}
+		}
+
+		return true
+	})
+
+	return names
+}
+
+// hasDotImport reports whether file imports a package with ".".
+func hasDotImport(file *ast.File) bool {
+	return slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
+		// Equivalent mutant: no identifier sorts before ".", so == is <=;
+		// a test pins >= with an alias.
+		return spec.Name != nil && spec.Name.Name == "." //gooze:ignore comparison
+	})
 }
