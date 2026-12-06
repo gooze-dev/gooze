@@ -3,7 +3,7 @@ package mutagens
 import (
 	"go/ast"
 	"go/token"
-	"strings"
+	"slices"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
@@ -12,9 +12,6 @@ import (
 
 // unlockOf names the unlock of each lock method.
 var unlockOf = map[string]string{"Lock": "Unlock", "RLock": "RUnlock"}
-
-// writeLocks are the read locks a mutant makes write locks.
-var writeLocks = map[string]bool{"RLock": true}
 
 // atomicOps names the atomic functions whose plain form is an assignment of
 // their second argument to what the first points to, and that assignment's
@@ -26,8 +23,8 @@ var atomicOps = map[string]string{
 
 // GenerateConcurrencyMutations generates the mutants of concurrent code that
 // deleting one statement (the statement mutagen) doesn't: a lock and its
-// unlock removed together, a read lock made a write lock, an atomic add or
-// store made a plain one, and a channel made buffered or unbuffered.
+// unlock removed together, an atomic add or store made a plain one, and an
+// unbuffered channel made buffered.
 func GenerateConcurrencyMutations(n ast.Node, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
 	switch node := n.(type) {
 	case *ast.BlockStmt:
@@ -82,51 +79,82 @@ func lockCall(stmt ast.Stmt, content []byte, fset *token.FileSet) (receiver, met
 }
 
 // lockPairs returns, for each lock of stmts with an unlock of the same
-// receiver later in stmts, a mutant without both, and for a read lock one
-// with a write lock and unlock instead.
+// receiver later in stmts, a mutant without both. A pair whose receiver is
+// locked or unlocked again in between, or after a deferred unlock, is left
+// alone: without it an unlock of an unlocked mutex would crash the tests. So
+// is a pair on a bare variable, as mu in mu.Lock(), which the pair may be the
+// only use of; a field, as s.mu, keeps its mutants.
 func lockPairs(stmts []ast.Stmt, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
 	var mutations []m.Mutation
 
 	for i, lock := range stmts {
 		receiver, method := lockCall(lock, content, fset)
 
+		// A bare variable may be left unused without its lock and unlock.
 		unlockMethod, isLock := unlockOf[method]
-		if !isLock {
+		if !isLock || token.IsIdentifier(receiver) {
 			continue
 		}
 
 		// Equivalent mutant: the lock itself is no unlock, so starting the
 		// search at it finds the same unlock.
-		for _, unlock := range stmts[i+1:] { //gooze:ignore arithmetic,numbers
-			if r, um := lockCall(unlock, content, fset); r == receiver && um == unlockMethod {
-				mutations = append(mutations, pairMutations(lock, unlock, method, fset, content, source)...)
-
-				break
+		for j, unlock := range stmts[i+1:] { //gooze:ignore arithmetic,numbers
+			if r, um := lockCall(unlock, content, fset); r != receiver || um != unlockMethod {
+				continue
 			}
+
+			between := stmts[i+1 : i+1+j]
+			if _, deferred := unlock.(*ast.DeferStmt); deferred {
+				between = slices.Delete(slices.Clone(stmts[i+1:]), j, j+1)
+			}
+
+			if !locksAgain(between, receiver, content, fset) {
+				mutations = append(mutations, pairMutation(lock, unlock, fset, content, source))
+			}
+
+			break
 		}
 	}
 
 	return mutations
 }
 
-// pairMutations removes the statements lock and unlock together, and makes a
-// read lock pair a write lock pair.
-func pairMutations(lock, unlock ast.Stmt, method string, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
+// pairMutation removes the statements lock and unlock together.
+func pairMutation(lock, unlock ast.Stmt, fset *token.FileSet, content []byte, source rpt.Source) m.Mutation {
 	lockStart, lockEnd := offsets(fset, lock)
 	unlockStart, unlockEnd := offsets(fset, unlock)
 
 	// The later statement goes first, so the earlier one's offsets hold.
-	removed := deleteRange(deleteRange(content, unlockStart, unlockEnd), lockStart, lockEnd)
-	mutations := []m.Mutation{concurrencyMutation(removed, source)}
+	return concurrencyMutation(deleteRange(deleteRange(content, unlockStart, unlockEnd), lockStart, lockEnd), source)
+}
 
-	if writeLocks[method] {
-		unlockText := strings.Replace(string(content[unlockStart:unlockEnd]), "RUnlock", "Unlock", 1)
-		lockText := strings.Replace(string(content[lockStart:lockEnd]), "RLock", "Lock", 1)
-		written := replaceRange(replaceRange(content, unlockStart, unlockEnd, unlockText), lockStart, lockEnd, lockText)
-		mutations = append(mutations, concurrencyMutation(written, source))
+// locksAgain reports whether stmts lock or unlock receiver, at any depth.
+func locksAgain(stmts []ast.Stmt, receiver string, content []byte, fset *token.FileSet) bool {
+	return slices.Contains(lockReceivers(stmts, content, fset), receiver)
+}
+
+// lockMethods are the methods that lock or unlock a mutex.
+var lockMethods = map[string]bool{"Lock": true, "Unlock": true, "RLock": true, "RUnlock": true}
+
+// lockReceivers returns the receivers, as code, of the lock and unlock
+// calls in stmts, at any depth.
+func lockReceivers(stmts []ast.Stmt, content []byte, fset *token.FileSet) []string {
+	var receivers []string
+
+	for _, stmt := range stmts {
+		ast.Inspect(stmt, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && lockMethods[sel.Sel.Name] {
+					start, end := offsets(fset, sel.X)
+					receivers = append(receivers, string(content[start:end]))
+				}
+			}
+
+			return true
+		})
 	}
 
-	return mutations
+	return receivers
 }
 
 // atomicToPlain makes atomic.AddX(&v, d) the plain v += d and
@@ -177,11 +205,12 @@ func atomicCall(stmt *ast.ExprStmt) (target, value ast.Expr, op string, ok bool)
 	return addr.X, call.Args[1], op, true
 }
 
-// channelBuffer makes make(chan T) buffered, make(chan T, 1), and a buffered
-// make(chan T, n) unbuffered.
+// channelBuffer makes make(chan T) buffered, make(chan T, 1). The other way
+// round is left out: the numbers mutagen sets a literal size to 0, and
+// removing another may leave a variable unused.
 func channelBuffer(call *ast.CallExpr, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
 	fn, ok := call.Fun.(*ast.Ident)
-	if !ok || fn.Name != "make" || len(call.Args) == 0 {
+	if !ok || fn.Name != "make" || len(call.Args) != 1 {
 		return nil
 	}
 
@@ -191,19 +220,7 @@ func channelBuffer(call *ast.CallExpr, fset *token.FileSet, content []byte, sour
 
 	_, typeEnd := offsets(fset, call.Args[0])
 
-	switch len(call.Args) {
-	case 1:
-		return []m.Mutation{concurrencyMutation(replaceRange(content, typeEnd, typeEnd, ", 1"), source)}
-	default:
-		// Equivalent mutant: no numeric literal sorts before "0".
-		if lit, isLit := call.Args[1].(*ast.BasicLit); isLit && lit.Value == "0" { //gooze:ignore comparison
-			return nil
-		}
-
-		_, sizeEnd := offsets(fset, call.Args[1])
-
-		return []m.Mutation{concurrencyMutation(deleteRange(content, typeEnd, sizeEnd), source)}
-	}
+	return []m.Mutation{concurrencyMutation(replaceRange(content, typeEnd, typeEnd, ", 1"), source)}
 }
 
 // concurrencyMutation returns the concurrency mutation that turns the file
