@@ -280,7 +280,7 @@ func TestWorkflow_View_WritesEveryFormatFromOneLoad(t *testing.T) {
 
 	reporter := domainmocks.NewMockReporter(t)
 	reporter.EXPECT().DisplayReportSummary(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, s domain.ReportSummary) { shown = s }).Twice()
+		Run(func(_ context.Context, s domain.ReportSummary) { shown = s }).Once()
 	reporter.EXPECT().WriteReportSummary(mock.Anything, &text, mock.Anything).
 		Run(func(_ context.Context, _ io.Writer, s domain.ReportSummary) { written = s }).Return(nil).Once()
 
