@@ -77,7 +77,7 @@ func returnBodies(fn *ast.FuncDecl, results []string, zeroAlready bool, fset *to
 		bodies = append(bodies, "{ return "+strings.Join(zeros, ", ")+" }")
 	}
 
-	if changed && !slices.Contains(others, "") && !returnsValues(fn.Body, others, fset, content) {
+	if changed && !slices.Contains(others, "") && !returnsValues(fn.Body, others, zeros, fset, content) {
 		bodies = append(bodies, "{ return "+strings.Join(others, ", ")+" }")
 	}
 
@@ -173,8 +173,8 @@ func shadowsZero(fn *ast.FuncDecl) bool {
 }
 
 // returnsValues reports whether body is a single return of values, with nil
-// or a zero literal standing for *new(T).
-func returnsValues(body *ast.BlockStmt, values []string, fset *token.FileSet, content []byte) bool {
+// or a zero literal standing for a value that is its zero in zeros.
+func returnsValues(body *ast.BlockStmt, values, zeros []string, fset *token.FileSet, content []byte) bool {
 	ret, ok := body.List[0].(*ast.ReturnStmt)
 	// Equivalent mutant: the body isn't empty, so > 1 is != 1; a return of
 	// another count of values is a call's, which no value equals.
@@ -186,7 +186,7 @@ func returnsValues(body *ast.BlockStmt, values []string, fset *token.FileSet, co
 		start, end := nodeOffsets(fset, result)
 		code := string(content[start:end])
 
-		if code != values[i] && (!strings.HasPrefix(values[i], "*new(") || !zeroLiterals[code]) {
+		if code != values[i] && (values[i] != zeros[i] || !zeroLiterals[code]) {
 			return false
 		}
 	}

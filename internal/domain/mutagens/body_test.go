@@ -94,6 +94,14 @@ func Wait() time.Duration {
 	return time.Second
 }
 
+func Str() string {
+	return ""
+}
+
+func NamedPair() (n int, err error) {
+	return 1, nil
+}
+
 func Forever() int {
 	for {
 	}
@@ -141,6 +149,8 @@ func TestGenerateBodyMutations(t *testing.T) {
 		"func Upper() (N int) { return N }",
 		"func Upper() (N int) { return 1 }",
 		"func Wait() time.Duration { return *new(time.Duration) }",
+		"func NamedPair() (n int, err error) { return n, err }",
+		`func Str() string { return "gooze" }`,
 		"func Forever() int { return *new(int) }",
 		"func Forever() int { return 1 }",
 	}, bodies, "the body of each function returns fixed values; Zero returns 0 already; Empty has no body to remove; "+
