@@ -157,7 +157,7 @@ func (s *SimpleUI) DisplayStartingTestInfo(ctx context.Context, currentMutation 
 		path = currentMutation.Source.Origin.ShortPath
 	}
 
-	s.printf("Starting mutation %s (%s) %s\n", currentMutation.ID[:4], currentMutation.Type.Name, path)
+	s.printf("Starting mutation %s (%s) %s\n", shortID(currentMutation.ID), currentMutation.Type.Name, path)
 }
 
 // DisplayCompletedTestInfo shows info about the mutation test completion.
@@ -175,7 +175,7 @@ func (s *SimpleUI) DisplayCompletedTestInfo(ctx context.Context, currentMutation
 		killedBy += strings.TrimSuffix(" ("+results[0].Rule+")", " ()")
 	}
 
-	s.printf("Completed mutation %s (%s) -> %s%s\n", currentMutation.ID[:4], currentMutation.Type.Name, status, killedBy)
+	s.printf("Completed mutation %s (%s) -> %s%s\n", shortID(currentMutation.ID), currentMutation.Type.Name, status, killedBy)
 
 	// A mutant that did not build is noise in a log, where diffs read as
 	// survivors; gooze report view lists it by file and line.
@@ -250,3 +250,9 @@ func formatTestStatus(status rpt.TestStatus) string {
 }
 
 const unknownStatusLabel = "unknown"
+
+// shortID returns the first 4 characters of a mutation ID, or all of a
+// shorter one.
+func shortID(id string) string {
+	return id[:min(4, len(id))]
+}

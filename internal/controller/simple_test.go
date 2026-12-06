@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/spf13/cobra"
 	"gooze.dev/pkg/gooze/internal/domain"
 	m "gooze.dev/pkg/gooze/internal/model"
@@ -443,4 +445,27 @@ func TestSimpleUI_DisplayCompletedTestInfo_NamesTheKillingTest(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSimpleUI_ShortMutationID(t *testing.T) {
+	var out bytes.Buffer
+
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+
+	ui := NewSimpleUI(cmd)
+	ctx := context.Background()
+
+	ui.DisplayStartingTestInfo(ctx, m.Mutation{ID: "m1", Type: mgen.Arithmetic}, 0)
+	ui.DisplayCompletedTestInfo(ctx, m.Mutation{ID: "m1", Type: mgen.Arithmetic}, m.Result{mgen.Arithmetic: {{MutationID: "m1", Status: rpt.Killed}}})
+
+	assert.Contains(t, out.String(), "Starting mutation m1 (arithmetic)")
+	assert.Contains(t, out.String(), "Completed mutation m1 (arithmetic) -> killed")
+}
+
+func TestShortID(t *testing.T) {
+	assert.Equal(t, "abcd", shortID("abcd1234"))
+	assert.Equal(t, "abcd", shortID("abcd"))
+	assert.Equal(t, "m1", shortID("m1"))
+	assert.Empty(t, shortID(""))
 }

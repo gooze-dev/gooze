@@ -206,7 +206,7 @@ func (t *TUI) DisplayStartingTestInfo(ctx context.Context, currentMutation m.Mut
 	}
 
 	t.send(startMutationMsg{
-		id:          currentMutation.ID[:4],
+		id:          shortID(currentMutation.ID),
 		thread:      threadID,
 		kind:        currentMutation.Type.Name,
 		fileHash:    fileHash,
@@ -236,7 +236,7 @@ func (t *TUI) DisplayCompletedTestInfo(ctx context.Context, currentMutation m.Mu
 	}
 
 	t.send(completedMutationMsg{
-		id:          currentMutation.ID[:4],
+		id:          shortID(currentMutation.ID),
 		kind:        currentMutation.Type.Name,
 		fileHash:    fileHash,
 		displayPath: path,
