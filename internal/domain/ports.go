@@ -98,6 +98,9 @@ type ExprTypes interface {
 	// false) of each result of a return statement of file that isn't zero
 	// already and whose type has one.
 	ReturnZeros(ctx context.Context, file string) map[Span]string
+	// CallFacts returns, by span, the mutants of each call of file that build
+	// (see CallFact).
+	CallFacts(ctx context.Context, file string) map[Span]CallFact
 }
 
 // GoFileAdapter encapsulates Go-specific parsing and scope-detection logic so

@@ -39,6 +39,9 @@ type Facts struct {
 	// Zeros holds, by [start, end) offsets, the zero value as code of each
 	// result of a return statement that has one (see the return mutagen).
 	Zeros map[[2]int]string
+	// Calls holds, by [start, end) offsets, the mutants of each call that
+	// build (see the call mutagen).
+	Calls map[[2]int]CallMutations
 }
 
 // The rules that hold a comparison mutant for equivalent, as reports name

@@ -1,0 +1,207 @@
+package adapter
+
+import (
+	"go/ast"
+	"go/token"
+	"go/types"
+	"slices"
+
+	"gooze.dev/pkg/gooze/internal/domain"
+)
+
+// addCallFacts records, for each call of files, the mutants of the call
+// mutagen that build (see domain.CallFact): two arguments of the same type
+// swapped, an argument made its zero value, and the result of a call
+// assigned with = made its zero value.
+func addCallFacts(fset *token.FileSet, files []*ast.File, info *types.Info, exprs map[string]fileExprs) {
+	z := returnZeros{fset: fset, info: info, written: writtenIdents(files), dots: dotImports(fset, files), exprs: exprs}
+	z.reads = z.countReads()
+
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				z.addCall(node)
+			case *ast.AssignStmt:
+				z.addResult(node)
+			}
+
+			return true
+		})
+	}
+}
+
+// callSignature returns the signature of the function call calls, or nil
+// for a conversion or a call of a builtin.
+func (z returnZeros) callSignature(call *ast.CallExpr) *types.Signature {
+	tv := z.info.Types[call.Fun]
+	if tv.IsType() || tv.IsBuiltin() || tv.Type == nil {
+		return nil
+	}
+
+	sig, _ := tv.Type.Underlying().(*types.Signature)
+
+	return sig
+}
+
+// paramType returns the type of the parameter that argument i of a call of
+// sig is passed to.
+func paramType(sig *types.Signature, i int) types.Type {
+	params := sig.Params()
+	if sig.Variadic() && i >= params.Len()-1 {
+		slice, _ := params.At(params.Len() - 1).Type().(*types.Slice)
+		return slice.Elem()
+	}
+
+	return params.At(i).Type()
+}
+
+// addCall records the swap and the zero argument of call, if any.
+func (z returnZeros) addCall(call *ast.CallExpr) {
+	sig := z.callSignature(call)
+	// A spread variadic argument, f(xs...), is passed as is, and a call's
+	// several results, f(g()), as several arguments.
+	if sig == nil || call.Ellipsis.IsValid() || z.passesResults(call) {
+		return
+	}
+
+	fact := domain.CallFact{}
+	fact.Swap, fact.HasSwap = z.swap(call, sig)
+
+	// A zero value may leave a generic function's type arguments to infer.
+	if !z.generic(call) {
+		fact.Zero, fact.ZeroCode = z.zeroArg(call, sig)
+	}
+
+	if fact.HasSwap || fact.ZeroCode != "" {
+		z.record(call, func(f *domain.CallFact) {
+			f.Swap, f.HasSwap, f.Zero, f.ZeroCode = fact.Swap, fact.HasSwap, fact.Zero, fact.ZeroCode
+		})
+	}
+}
+
+// swap returns the first two arguments of call that can trade places: their
+// types and their parameters' types are identical, and they differ.
+func (z returnZeros) swap(call *ast.CallExpr, sig *types.Signature) ([2]domain.Span, bool) {
+	for i, a := range call.Args {
+		// Equivalent mutant: an argument and itself have the same text, so
+		// starting at i, or before it, finds the same first pair.
+		for j := i + 1; j < len(call.Args); j++ { //gooze:ignore arithmetic,numbers,comparison
+			b := call.Args[j]
+			if !types.Identical(paramType(sig, i), paramType(sig, j)) || !types.Identical(z.info.TypeOf(a), z.info.TypeOf(b)) {
+				continue
+			}
+
+			if types.ExprString(a) != types.ExprString(b) {
+				return [2]domain.Span{z.span(a), z.span(b)}, true
+			}
+		}
+	}
+
+	return [2]domain.Span{}, false
+}
+
+// zeroArg returns the first argument of call that can be its parameter's
+// zero value: one that isn't zero already, a context, a numeric or bool
+// literal (numbers and boolean change those), or the last read of a
+// variable or import.
+func (z returnZeros) zeroArg(call *ast.CallExpr, sig *types.Signature) (domain.Span, string) {
+	for i, arg := range call.Args {
+		param := paramType(sig, i)
+
+		zero := zeroOf(param)
+		// Equivalent mutant: no zero sorts before "", so == is <=.
+		if zero == "" || isContext(param) || z.zeroAlready(arg) || z.otherMutagens(arg, nil) || z.holdsLastRead(arg) { //gooze:ignore comparison
+			continue
+		}
+
+		return z.span(arg), zero
+	}
+
+	return domain.Span{}, ""
+}
+
+// addResult records the zero value of a call's single result that an
+// assignment with = gives a variable, unless the call holds the last read of
+// a variable or import. With several values, each pairs a variable with a
+// value; with fewer values, the one is a call with several results.
+func (z returnZeros) addResult(assign *ast.AssignStmt) {
+	if assign.Tok != token.ASSIGN {
+		return
+	}
+
+	for i, rhs := range assign.Rhs {
+		call, ok := rhs.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+
+		sig := z.callSignature(call)
+		// Equivalent mutant: a value assigned to one variable is one result.
+		if sig == nil || sig.Results().Len() != 1 || z.holdsLastRead(call) { //gooze:ignore comparison
+			continue
+		}
+
+		// _ = f() has no type to take a zero of, and nothing reads the result.
+		lhs := z.info.TypeOf(assign.Lhs[i])
+		if lhs == nil {
+			continue
+		}
+
+		if zero := zeroOf(lhs); zero != "" {
+			z.record(call, func(f *domain.CallFact) { f.Result = zero })
+		}
+	}
+}
+
+// record updates the fact of call with set.
+func (z returnZeros) record(call *ast.CallExpr, set func(*domain.CallFact)) {
+	start := z.fset.Position(call.Pos())
+	calls := fileOf(z.exprs, start.Filename).calls
+	span := z.span(call)
+
+	fact := calls[span]
+	set(&fact)
+	calls[span] = fact
+}
+
+// span returns the offsets of expr in its file.
+func (z returnZeros) span(expr ast.Node) domain.Span {
+	return domain.Span{Start: z.fset.Position(expr.Pos()).Offset, End: z.fset.Position(expr.End()).Offset}
+}
+
+// isContext reports whether t is context.Context, which a call passes on
+// rather than computes.
+func isContext(t types.Type) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path()+"."+named.Obj().Name() == "context.Context"
+}
+
+// passesResults reports whether an argument of call is a call with several
+// results, passed as several arguments.
+func (z returnZeros) passesResults(call *ast.CallExpr) bool {
+	return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+		_, tuple := z.info.TypeOf(arg).(*types.Tuple)
+		return tuple
+	})
+}
+
+// generic reports whether call calls a generic function, whose type
+// arguments may be inferred from the arguments.
+func (z returnZeros) generic(call *ast.CallExpr) bool {
+	var id *ast.Ident
+
+	switch fn := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		id = fn
+	case *ast.SelectorExpr:
+		id = fn.Sel
+	case *ast.IndexExpr, *ast.IndexListExpr:
+		return true
+	}
+
+	_, instance := z.info.Instances[id]
+
+	return instance
+}
