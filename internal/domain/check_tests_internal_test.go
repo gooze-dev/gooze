@@ -1,11 +1,15 @@
 package domain
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLastLines(t *testing.T) {
@@ -35,14 +39,14 @@ func TestTestChecks_RunOncePerPackage(t *testing.T) {
 	failure := errors.New("tests fail")
 	calls := 0
 
-	run := func() error {
+	run := func() (time.Duration, error) {
 		calls++
-		return failure
+		return 0, failure
 	}
 
 	assert.Equal(t, failure, checks.check("/p/a", run))
 	assert.Equal(t, failure, checks.check("/p/a", run))
-	assert.NoError(t, checks.check("/p/b", func() error { return nil }))
+	assert.NoError(t, checks.check("/p/b", func() (time.Duration, error) { return 0, nil }))
 	assert.Equal(t, 1, calls)
 }
 
@@ -95,4 +99,60 @@ func TestUntestedPackages_AdviceForEveryCauseOnceInCauseOrder(t *testing.T) {
 
 Raise run.mutation_memory, then run gooze again.
 Fix these tests (go test should pass), then run gooze again.`), untested.err().Error())
+}
+
+func TestDerivedTimeout(t *testing.T) {
+	for name, tc := range map[string]struct {
+		baseline time.Duration
+		factor   int
+		limit    time.Duration
+		want     time.Duration
+	}{
+		"factor times the baseline": {baseline: 4 * time.Second, factor: 5, limit: 2 * time.Minute, want: 20 * time.Second},
+		"at least the floor":        {baseline: time.Second, factor: 5, limit: 2 * time.Minute, want: 10 * time.Second},
+		"the floor exactly":         {baseline: 2 * time.Second, factor: 5, limit: 2 * time.Minute, want: 10 * time.Second},
+		"at most the limit":         {baseline: time.Minute, factor: 5, limit: 2 * time.Minute, want: 2 * time.Minute},
+		"a floor above the limit":   {baseline: time.Second, factor: 5, limit: 5 * time.Second, want: 5 * time.Second},
+		"factor off":                {baseline: 4 * time.Second, factor: 0, limit: 2 * time.Minute, want: 2 * time.Minute},
+		"no baseline":               {baseline: 0, factor: 5, limit: 2 * time.Minute, want: 2 * time.Minute},
+		"factor of one":             {baseline: 30 * time.Second, factor: 1, limit: 2 * time.Minute, want: 30 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, derivedTimeout(tc.baseline, tc.factor, tc.limit))
+		})
+	}
+}
+
+func TestTestChecks_MutantTimeoutFollowsThePackagesBaseline(t *testing.T) {
+	checks := newTestChecks(baselinePolicy{runs: 1, timeoutFactor: 5}, TestSelectionPackage, WorkspaceOverlay)
+
+	require.NoError(t, checks.check("/p/a", func() (time.Duration, error) { return 4 * time.Second, nil }))
+	require.NoError(t, checks.check("/p/a", func() (time.Duration, error) { return time.Hour, nil }), "checked once")
+
+	assert.Equal(t, 20*time.Second, checks.mutantTimeout("/p/a", 2*time.Minute))
+	assert.Equal(t, 2*time.Minute, checks.mutantTimeout("/p/b", 2*time.Minute), "a package without a baseline")
+}
+
+func TestBaselinePolicy_TimeoutFactor(t *testing.T) {
+	assert.Equal(t, 5, TestArgs{TimeoutFactor: 5}.baselinePolicy().timeoutFactor)
+}
+
+func TestLogMutantTimeout(t *testing.T) {
+	var logs bytes.Buffer
+
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	logMutantTimeout("./a", 4*time.Second, nil, 5, 2*time.Minute)
+	assert.Contains(t, logs.String(), "package=./a baseline=4s timeout=20s")
+
+	logs.Reset()
+	logMutantTimeout("./a", time.Nanosecond, nil, 5, 2*time.Minute)
+	assert.Contains(t, logs.String(), "timeout=10s", "the shortest baseline")
+
+	logs.Reset()
+	logMutantTimeout("./a", 4*time.Second, errors.New("tests fail"), 5, 2*time.Minute)
+	logMutantTimeout("./a", 0, nil, 5, 2*time.Minute)
+	assert.Empty(t, logs.String(), "failing tests, or a check the run cut short")
 }

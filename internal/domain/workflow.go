@@ -109,6 +109,11 @@ type TestArgs struct {
 	// TimeoutRetries is how many times a mutant that timed out is tested
 	// again before it counts as a timeout.
 	TimeoutRetries int
+	// TimeoutFactor derives each package's mutant timeout from how long its
+	// tests take without a mutation: this many times as long, at least 10s
+	// and at most MutationTimeout (run.timeout_factor). 0 keeps
+	// MutationTimeout.
+	TimeoutFactor int
 }
 
 // ViewArgs contains the arguments for viewing mutation test reports.
@@ -1756,6 +1761,8 @@ func (w *workflow) runMutation(
 
 		return mutationOutcome{mutation: mutation, err: err}
 	}
+
+	limits.timeout = checks.mutantTimeout(packageDir(mutation), limits.timeout)
 
 	ctx, covered := checks.selectTests(ctx, ws, mutation)
 	if !covered {

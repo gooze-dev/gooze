@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -91,6 +92,9 @@ type packageCoverage struct {
 type testCheck struct {
 	once sync.Once
 	err  error
+	// baseline is how long the package's tests took without a mutation, the
+	// slowest of the baseline runs.
+	baseline time.Duration
 }
 
 func newTestChecks(policy baselinePolicy, selection TestSelection, workspace WorkspaceMode) *testChecks {
@@ -120,9 +124,19 @@ func (c *testChecks) skipped() []FlakyTests {
 }
 
 // check returns the error of run for the package in dir, calling run only for
-// the first mutant of it; the others wait for that call.
-func (c *testChecks) check(dir string, run func() error) error {
+// the first mutant of it; the others wait for that call. run also returns how
+// long the tests took.
+func (c *testChecks) check(dir string, run func() (time.Duration, error)) error {
+	entry := c.entry(dir)
+	entry.once.Do(func() { entry.baseline, entry.err = run() })
+
+	return entry.err
+}
+
+// entry returns the check of the package in dir, a new one the first time.
+func (c *testChecks) entry(dir string) *testCheck {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 
 	entry, ok := c.pkgs[dir]
 	if !ok {
@@ -130,11 +144,39 @@ func (c *testChecks) check(dir string, run func() error) error {
 		c.pkgs[dir] = entry
 	}
 
+	return entry
+}
+
+// mutantTimeout returns the timeout of a mutant of the package in dir:
+// derived from its baseline time, or limit when the package has none.
+func (c *testChecks) mutantTimeout(dir string, limit time.Duration) time.Duration {
+	c.mu.Lock()
+	entry, ok := c.pkgs[dir]
 	c.mu.Unlock()
 
-	entry.once.Do(func() { entry.err = run() })
+	if !ok {
+		return limit
+	}
 
-	return entry.err
+	// Waits for a check another worker still runs, so baseline is set.
+	entry.once.Do(func() {})
+
+	return derivedTimeout(entry.baseline, c.policy.timeoutFactor, limit)
+}
+
+// minDerivedTimeout is the shortest timeout derived from a baseline time: a
+// mutant also builds its package, which a fast suite's time hides.
+const minDerivedTimeout = 10 * time.Second
+
+// derivedTimeout returns factor times baseline, at least minDerivedTimeout
+// and at most limit, or limit when factor or baseline is 0.
+func derivedTimeout(baseline time.Duration, factor int, limit time.Duration) time.Duration {
+	// Equivalent mutant: neither is ever negative, so == 0 is <= 0.
+	if factor == 0 || baseline == 0 { //gooze:ignore comparison
+		return limit
+	}
+
+	return min(max(baseline*time.Duration(factor), minDerivedTimeout), limit)
 }
 
 // checkTests checks that the tests of mutation's package pass without any
@@ -146,9 +188,9 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 		return nil
 	}
 
-	dir := filepath.Dir(mutation.Source.Origin.FullPath)
+	dir := packageDir(mutation)
 
-	return checks.check(dir, func() error {
+	return checks.check(dir, func() (time.Duration, error) {
 		progress := BaselineCheck{
 			Directory: dir,
 			Package:   packageOf(mutation.Source.Origin.ShortPath),
@@ -161,7 +203,8 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 			reporter.DisplayBaselineCheck(progress)
 		}
 
-		err := w.runBaseline(ctx, checks, checker, mutation, progress.Package, timeout)
+		baseline, err := w.runBaseline(ctx, checks, checker, mutation, progress.Package, timeout)
+		logMutantTimeout(progress.Package, baseline, err, checks.policy.timeoutFactor, timeout)
 
 		if reportsProgress {
 			progress.Done = true
@@ -172,7 +215,7 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 			reporter.DisplayBaselineCheck(progress)
 		}
 
-		return err
+		return baseline, err
 	})
 }
 
@@ -181,25 +224,42 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 // them (see baselineVerdict). With run.flaky: skip, flaky tests are skipped
 // for the rest of the run and the package passes. A check cut short by the
 // run ending passes.
-func (w *workflow) runBaseline(ctx context.Context, checks *testChecks, checker TestChecker, mutation m.Mutation, pkg string, timeout time.Duration) error {
+func (w *workflow) runBaseline(ctx context.Context, checks *testChecks, checker TestChecker, mutation m.Mutation, pkg string, timeout time.Duration) (time.Duration, error) {
 	errs := make([]error, 0, checks.policy.runs)
 
+	var slowest time.Duration
+
 	for range checks.policy.runs {
+		started := time.Now()
+
 		errs = append(errs, checkWithin(ctx, checker, mutation, timeout))
 		if ctx.Err() != nil {
-			return nil //nolint:nilerr // a check the run ending cut short passes; the mutant reports the cancellation.
+			// Equivalent mutant: the run is ending, so no mutant uses the time.
+			//gooze:ignore numbers
+			return 0, nil //nolint:nilerr // a check the run ending cut short passes; the mutant reports the cancellation.
 		}
+
+		slowest = max(slowest, time.Since(started))
 	}
 
 	flaky, err := baselineVerdict(pkg, errs)
 	if flaky == nil || !checks.policy.skip || w.testCommand == nil || len(flaky.Tests) == 0 {
-		return err
+		return slowest, err
 	}
 
 	w.testCommand.SkipTests(pkg, flaky.Tests)
 	checks.skipFlaky(*flaky)
 
-	return nil
+	return slowest, nil
+}
+
+// packageDir returns the directory of mutation's package.
+func packageDir(mutation m.Mutation) string {
+	if mutation.Source.Origin == nil {
+		return ""
+	}
+
+	return filepath.Dir(mutation.Source.Origin.FullPath)
 }
 
 // checkWithin runs checker's check of mutation's package, within timeout
@@ -335,4 +395,15 @@ func lastLines(output string, n int) []string {
 	}
 
 	return kept[max(len(kept)-n, 0):]
+}
+
+// logMutantTimeout logs, in verbose mode, the timeout derived for the mutants
+// of pkg from the baseline time of its passing tests.
+func logMutantTimeout(pkg string, baseline time.Duration, err error, factor int, limit time.Duration) {
+	// Equivalent mutant: a baseline time is never negative, so == 0 is <= 0.
+	if err != nil || baseline == 0 { //gooze:ignore comparison
+		return
+	}
+
+	slog.Info("Derived the mutation timeout", "package", pkg, "baseline", baseline, "timeout", derivedTimeout(baseline, factor, limit))
 }
