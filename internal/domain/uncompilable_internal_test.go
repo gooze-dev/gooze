@@ -152,3 +152,17 @@ func TestBuildChecks_CountsAndLogsSkipped(t *testing.T) {
 	assert.Contains(t, logs.String(), "mutagen=arithmetic count=1")
 	assert.NotContains(t, logs.String(), "mutagen=comparison", "a mutagen that skipped nothing")
 }
+
+func TestBuildChecks_LogsTheSubsumedCount(t *testing.T) {
+	var logs bytes.Buffer
+
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	(&buildChecks{skipped: map[string]int{}}).logSkipped("p.go")
+	assert.NotContains(t, logs.String(), "subsume", "nothing left out")
+
+	(&buildChecks{skipped: map[string]int{}, subsumed: 1}).logSkipped("q.go")
+	assert.Contains(t, logs.String(), `msg="Left out comparison mutants that others subsume" file=q.go count=1`)
+}
