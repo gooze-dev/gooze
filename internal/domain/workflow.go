@@ -578,6 +578,9 @@ func (w *workflow) finalizeReports(ctx context.Context, args TestArgs, sel Selec
 
 	defer closeSpill("reports", reports)
 
+	// Read before the save replaces them.
+	run.since = sinceStored(run)
+
 	if err := w.saveReports(ctx, sel, reportsDir, sources, reports); err != nil {
 		return err
 	}
@@ -619,6 +622,7 @@ func (w *workflow) scoreRun(ctx context.Context, args TestArgs, sel Selection, r
 	score.CacheReset = sources.cacheReset && score.Tested > 0 //gooze:ignore comparison
 	score.Timing = run.timing
 	score.Flaky = run.flaky
+	score.SinceStored = run.since
 	score.Timing.Elapsed = time.Since(run.started)
 	score.ChangedTests = sel.Diff.ChangedTests()
 

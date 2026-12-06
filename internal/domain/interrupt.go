@@ -30,6 +30,7 @@ type testedRun struct {
 	started     time.Time // when the run started
 	timing      RunTiming // where the time of the tested mutants went
 	flaky       []FlakyTests
+	since       *SinceStored // the tested mutants against their stored results
 }
 
 // partial reports whether the run left mutants untested.

@@ -33,6 +33,9 @@ type MutationScore struct {
 	CacheReset bool
 	// Flaky are the flaky tests a run skipped (run.flaky: skip).
 	Flaky []FlakyTests
+	// SinceStored compares the mutants the run tested with their stored
+	// results; nil when none was stored.
+	SinceStored *SinceStored
 	// Timing tells where a run's time went; zero for reports directories.
 	Timing RunTiming
 	// Interrupted is set when the run was stopped before it tested every
