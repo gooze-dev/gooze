@@ -241,6 +241,9 @@ func H[A ordered, B interface{ integer }, C interface{ comparable; ~int }, D int
 	~int
 }, E interface{ ~int | *point; ~int }, X interface{ ~int | ~complex128 }](a A, b B, c C, d D, e E, z X) {
 	_ = z == z
+	type alias = A
+	var y alias = a
+	_ = y < y
 	_ = a < a
 	_ = b < b
 	_ = c < c
@@ -287,7 +290,7 @@ func F[T comparable, N ~int | ~float64](a, b point, p *int, n id, f float64, c c
 
 	assert.True(t, unordered[spanIn(t, src, "p != nil", "nil")], "untyped nil")
 
-	for _, expr := range []string{"n / 2", "f / 2", "v < v", `"x" < "y"`, "1 == e", "o < o", "x < x", "a < a", "b < b", "c < c", "d < d", "e < e"} {
+	for _, expr := range []string{"n / 2", "f / 2", "v < v", `"x" < "y"`, "1 == e", "o < o", "x < x", "a < a", "b < b", "c < c", "d < d", "e < e", "y < y"} {
 		assert.False(t, unordered[spanIn(t, src, expr, strings.Fields(expr)[0])], "%s: ordered or ordered by its constraint", expr)
 	}
 

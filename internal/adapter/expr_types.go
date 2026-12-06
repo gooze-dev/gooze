@@ -236,7 +236,8 @@ func isInteger(t types.Type) bool {
 // such as a struct, pointer or interface. A type parameter has no order when
 // its constraint lists no types (any, comparable, methods only).
 func isUnordered(t types.Type) bool {
-	if param, ok := t.(*types.TypeParam); ok {
+	// An alias of a type parameter is the type parameter.
+	if param, ok := types.Unalias(t).(*types.TypeParam); ok {
 		return !types.Satisfies(param, orderedConstraint)
 	}
 
