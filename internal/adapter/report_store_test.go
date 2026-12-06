@@ -1164,7 +1164,7 @@ func goldenReports() []m.Report {
 			},
 			Result: m.Result{
 				mgen.Arithmetic: {
-					{MutationID: "m1", Status: rpt.Killed},
+					{MutationID: "m1", Status: rpt.Killed, Duration: 1500 * time.Millisecond},
 					{MutationID: "m2", Status: rpt.Survived},
 				},
 				mgen.Boolean: {
@@ -1847,4 +1847,11 @@ func TestEncodeResult_KeepsTheTestTime(t *testing.T) {
 	assert.Equal(t, int64(1500), encoded[0].Mutations[0].DurationMS)
 	assert.Zero(t, encoded[0].Mutations[1].DurationMS, "no test ran")
 	assert.Equal(t, result, decodeResult(encoded))
+}
+
+func TestDurationMS(t *testing.T) {
+	assert.Zero(t, durationMS(0), "no test ran")
+	assert.Equal(t, int64(1), durationMS(300*time.Microsecond), "under a millisecond")
+	assert.Equal(t, int64(1), durationMS(1), "a nanosecond")
+	assert.Equal(t, int64(1500), durationMS(1500*time.Millisecond+400*time.Microsecond))
 }

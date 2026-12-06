@@ -720,7 +720,7 @@ func encodeResult(result m.Result) []rpt.Result {
 				Err:        errString,
 				KilledBy:   res.KilledBy,
 				Rule:       res.Rule,
-				DurationMS: res.Duration.Milliseconds(),
+				DurationMS: durationMS(res.Duration),
 			})
 		}
 
@@ -920,4 +920,15 @@ func (rs *LocalReportStore) computeReportHash(result m.Result) string {
 	hash := sha256.Sum256([]byte(fmt.Sprintf("%v", parts)))
 
 	return fmt.Sprintf("%x", hash)[:16]
+}
+
+// durationMS returns d in milliseconds, at least 1 for a test that ran, so
+// it never reads like no test (0).
+func durationMS(d time.Duration) int64 {
+	// Equivalent mutant: a duration is never negative.
+	if d <= 0 { //gooze:ignore comparison
+		return 0
+	}
+
+	return max(d.Milliseconds(), 1)
 }

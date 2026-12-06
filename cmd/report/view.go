@@ -115,6 +115,7 @@ func newViewCmd(deps Deps) *cobra.Command {
 type viewFlags struct {
 	all, byLine, brief bool
 	top                int
+	slowest            int
 	writes             []string
 }
 
@@ -126,6 +127,7 @@ func (f *viewFlags) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.byLine, "by-line", false, "list the summary's survivors once per line of a file, with the changes folded")
 	cmd.Flags().BoolVar(&f.brief, "summary", false, "print only the per-file table, the score and the threshold verdict, without the survivors")
 	cmd.Flags().IntVar(&f.top, "top", 0, "list only the N files with the most mutations against the score in the table (0: every file)")
+	cmd.Flags().IntVar(&f.slowest, "slowest", 0, "list the N mutants whose tests took the longest, from the time each report records (0: none)")
 }
 
 // viewArgs checks the flags together with the format, creates the --write
@@ -153,6 +155,7 @@ func (f *viewFlags) viewArgs(cmd *cobra.Command) (domain.ViewArgs, func() error,
 	}
 
 	view.All, view.ByLine, view.Summary, view.Top, view.Writes, view.Gate = f.all, f.byLine, f.brief, f.top, writes, gate
+	view.Slowest = f.slowest
 	view.Sections = os.Getenv("GITLAB_CI") == "true"
 
 	if len(writes) > 0 && view.Output == nil {

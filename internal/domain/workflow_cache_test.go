@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -373,6 +374,26 @@ func TestWorkflow_Test_ScoresTheRunsTiming(t *testing.T) {
 	assert.Positive(t, timing.Testing)
 	assert.GreaterOrEqual(t, timing.Elapsed, timing.Testing, "the run holds its test phase")
 	assert.GreaterOrEqual(t, timing.Testing, timing.TestTime, "one worker tests one mutant within the test phase")
+	assert.Equal(t, "a.go:0", timing.SlowestMutant)
+	assert.Positive(t, timing.SlowestMutantTime)
+
+	saved, err := adapter.NewReportStore().LoadSpillReports(context.Background(), m.Path(fx.reports))
+	require.NoError(t, err)
+
+	defer saved.Close()
+
+	var duration time.Duration
+
+	require.NoError(t, saved.Range(func(_ uint64, report m.Report) error {
+		for _, outcome := range report.Result[mgen.Arithmetic] {
+			if outcome.MutationID == "a-1" {
+				duration = outcome.Duration
+			}
+		}
+
+		return nil
+	}))
+	assert.Positive(t, duration, "the saved report records the test time")
 }
 
 func TestWorkflow_Test_ResultsOfAnOlderCacheKeyAreTestedAgain(t *testing.T) {

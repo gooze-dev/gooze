@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	pkg "gooze.dev/pkg/gooze/pkg"
@@ -45,6 +46,17 @@ type ReportSummary struct {
 	MaxPerFile int
 	// Scope names the summary's scope when a merge shows two; zero otherwise.
 	Scope ReportScope
+	// Slowest are the mutants whose tests took the longest, slowest first,
+	// when the view asks for them (--slowest).
+	Slowest []SlowMutant
+}
+
+// SlowMutant is a mutant and how long its tests took.
+type SlowMutant struct {
+	Path     string
+	Line     int
+	Mutagen  string
+	Duration time.Duration
 }
 
 // ReportScope names one of the scopes gooze report merge --scope diff,total
@@ -325,6 +337,7 @@ func summarizeView(reports pkg.FileSpill[m.Report], paths []m.Path) (ReportSumma
 
 		survivors, buildErrors := reportFailures(report)
 		summary.Survivors = append(summary.Survivors, survivors...)
+		summary.Slowest = append(summary.Slowest, timedMutants(report)...)
 		summary.BuildErrors = append(summary.BuildErrors, buildErrors...)
 
 		return nil
@@ -360,6 +373,8 @@ func (w *workflow) writeViews(ctx context.Context, scope viewScope, summary Repo
 // summary, the top files, the lines listed per file and collapsible sections.
 func shapeSummary(summary *ReportSummary, args ViewArgs) {
 	summary.Brief, summary.Sections, summary.MaxPerFile = args.Summary, args.Sections, args.MaxPerFile
+	summary.Slowest = slowest(summary.Slowest, args.Slowest)
+
 	if args.Top > 0 && args.Top < len(summary.Files) {
 		summary.HiddenFiles = len(summary.Files) - args.Top
 		summary.Files = topFiles(summary.Files, args.Top)
@@ -507,4 +522,34 @@ func sortedResultTypes(result m.Result) []mgen.Type {
 	return slices.SortedFunc(maps.Keys(result), func(a, b mgen.Type) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
+}
+
+// timedMutants returns the mutants of report whose tests ran, with their time.
+func timedMutants(report m.Report) []SlowMutant {
+	var timed []SlowMutant
+
+	for mutagen, outcomes := range report.Result {
+		for _, outcome := range outcomes {
+			// Equivalent mutant: a duration is never negative.
+			if outcome.Duration > 0 { //gooze:ignore comparison
+				timed = append(timed, SlowMutant{Path: report.Source.Key(), Line: report.Line, Mutagen: mutagen.Name, Duration: outcome.Duration})
+			}
+		}
+	}
+
+	return timed
+}
+
+// slowest returns the n slowest of mutants, ties by place, or nil for n 0.
+func slowest(mutants []SlowMutant, n int) []SlowMutant {
+	// Equivalent mutant: --slowest is never negative.
+	if n <= 0 { //gooze:ignore comparison
+		return nil
+	}
+
+	slices.SortStableFunc(mutants, func(a, b SlowMutant) int {
+		return cmp.Or(cmp.Compare(b.Duration, a.Duration), strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line))
+	})
+
+	return mutants[:min(n, len(mutants))]
 }

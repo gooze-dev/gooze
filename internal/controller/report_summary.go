@@ -55,6 +55,15 @@ func renderReportSummary(summary domain.ReportSummary) string {
 		})
 	}
 
+	if len(summary.Slowest) > 0 {
+		out.WriteString("\n")
+		section.list("slowest", fmt.Sprintf("Slowest mutants (%d):", len(summary.Slowest)), func() {
+			for _, mutant := range summary.Slowest {
+				fmt.Fprintf(&out, "%s:%d (%s): %s\n", mutant.Path, mutant.Line, mutant.Mutagen, roundDuration(mutant.Duration))
+			}
+		})
+	}
+
 	return writeScore(&out, summary)
 }
 
