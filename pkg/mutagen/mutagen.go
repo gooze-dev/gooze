@@ -46,6 +46,8 @@ var (
 	Statement = Type{Name: "statement", Version: 1}
 	// Loop mutates loops (boundary conditions, loop body removal, break/continue removal).
 	Loop = Type{Name: "loop", Version: 1}
+	// Strings mutates string literals ("text" -> "", "" -> "gooze").
+	Strings = Type{Name: "strings", Version: 1}
 )
 
 // Mutagen describes a mutagen for users.
@@ -73,6 +75,7 @@ func All() []Mutagen {
 		{Type: Branch, Doc: "Inverts and forces if and for conditions, removes if and else blocks and switch case bodies."},
 		{Type: Statement, Doc: "Deletes statements (assignments, calls, defer, go, channel sends); declarations with := are kept."},
 		{Type: Loop, Doc: "Mutates loops (boundary conditions, body removal, break and continue removal, recursive calls), never so that a loop runs forever."},
+		{Type: Strings, Doc: `Replaces string literals with "" and "" with "gooze", except import paths, struct tags, literals it indexes, and keys or case values that would equal another.`},
 	}
 }
 
