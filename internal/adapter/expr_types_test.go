@@ -222,6 +222,20 @@ type point struct{ x int }
 
 type id int
 
+type ptrs interface{ *point | *id }
+
+type mixed interface{ int | *point }
+
+type nums interface{ ~int | ~string }
+
+func G[P *point | *id, Q ptrs, M mixed, O nums, E interface{ nums }](p P, q Q, m M, o O, x E) {
+	_ = p == p
+	_ = q == q
+	_ = m == m
+	_ = o < o
+	_ = x < x
+}
+
 func F[T comparable, N ~int | ~float64](a, b point, p *int, n id, f float64, c complex64, ok bool, t T, v N, e error) {
 	_ = n / 2
 	_ = f / 2
@@ -252,8 +266,12 @@ func F[T comparable, N ~int | ~float64](a, b point, p *int, n id, f float64, c c
 
 	assert.True(t, unordered[spanIn(t, src, "p != nil", "nil")], "untyped nil")
 
-	for _, expr := range []string{"n / 2", "f / 2", "v < v", `"x" < "y"`, "1 == e"} {
+	for _, expr := range []string{"n / 2", "f / 2", "v < v", `"x" < "y"`, "1 == e", "o < o", "x < x"} {
 		assert.False(t, unordered[spanIn(t, src, expr, strings.Fields(expr)[0])], "%s: ordered or ordered by its constraint", expr)
+	}
+
+	for _, expr := range []string{"p == p", "q == q", "m == m"} {
+		assert.True(t, unordered[spanIn(t, src, expr, strings.Fields(expr)[0])], "%s: a term of its constraint has no order", expr)
 	}
 }
 
