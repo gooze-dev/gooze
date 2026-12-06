@@ -17,6 +17,11 @@ import (
 
 const bodySrc = `package p
 
+import (
+	"net/url"
+	"time"
+)
+
 type point struct{ x, y int }
 
 func Log(s string) {
@@ -53,6 +58,46 @@ func Zero() int {
 }
 
 func Empty() {}
+
+func Swap(old, new int) int {
+	return old + new
+}
+
+func Named(new int) (sum int, ok bool) {
+	return new, true
+}
+
+func Truth() bool {
+	return true
+}
+
+func Pair() (int, error) {
+	return 1, nil
+}
+
+func Blank() (_ int, err error) {
+	return 2, err
+}
+
+func Upper() (N int) {
+	N = 3
+	return
+}
+
+var errParse error
+
+func Parse(url string) (*url.URL, error) {
+	return nil, errParse
+}
+
+func Wait() time.Duration {
+	return time.Second
+}
+
+func Forever() int {
+	for {
+	}
+}
 `
 
 func TestGenerateBodyMutations(t *testing.T) {
@@ -68,7 +113,7 @@ func TestGenerateBodyMutations(t *testing.T) {
 		require.NoError(t, err, string(mutation.MutatedCode))
 
 		for _, line := range strings.Split(string(mutation.MutatedCode), "\n") {
-			if strings.HasPrefix(line, "func ") && (strings.Contains(line, "{ ") || strings.HasSuffix(line, "{}")) && !strings.HasPrefix(line, "func Empty") {
+			if strings.HasPrefix(line, "func ") && (strings.Contains(line, "{ return") || strings.HasSuffix(line, "{}")) && !strings.HasPrefix(line, "func Empty") {
 				bodies = append(bodies, line)
 			}
 		}
@@ -83,10 +128,23 @@ func TestGenerateBodyMutations(t *testing.T) {
 		"func Origin() point { return *new(point) }",
 		"func Ok(n int) bool { return *new(bool) }",
 		"func Ok(n int) bool { return true }",
-		"func Both() (x, y float64) { return *new(float64), *new(float64) }",
+		"func Both() (x, y float64) { return x, y }",
 		"func Both() (x, y float64) { return 1, 1 }",
 		"func Zero() int { return 1 }",
-	}, bodies, "the body of each function returns fixed values; Zero returns 0 already; Empty has no body to remove")
+		"func Swap(old, new int) int { return 1 }",
+		"func Named(new int) (sum int, ok bool) { return sum, ok }",
+		"func Named(new int) (sum int, ok bool) { return 1, true }",
+		"func Truth() bool { return *new(bool) }",
+		"func Pair() (int, error) { return *new(int), *new(error) }",
+		"func Blank() (_ int, err error) { return *new(int), *new(error) }",
+		"func Blank() (_ int, err error) { return 1, *new(error) }",
+		"func Upper() (N int) { return N }",
+		"func Upper() (N int) { return 1 }",
+		"func Wait() time.Duration { return *new(time.Duration) }",
+		"func Forever() int { return *new(int) }",
+		"func Forever() int { return 1 }",
+	}, bodies, "the body of each function returns fixed values; Zero returns 0 already; Empty has no body to remove; "+
+		"named results are their own zeros; with new shadowed, others get none; Truth and Pair return their other values already")
 }
 
 func TestReturnsZeros(t *testing.T) {

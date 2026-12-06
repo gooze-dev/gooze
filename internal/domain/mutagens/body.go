@@ -3,6 +3,7 @@ package mutagens
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 
 	m "gooze.dev/pkg/gooze/internal/model"
@@ -42,46 +43,155 @@ func GenerateBodyMutations(n ast.Node, fset *token.FileSet, content []byte, sour
 
 	bodies := []string{"{}"}
 	if len(results) > 0 {
-		bodies = returnBodies(results, returnsZeros(fn.Body))
+		bodies = returnBodies(fn, results, returnsZeros(fn.Body), fset, content)
 	}
 
 	mutations := make([]m.Mutation, 0, len(bodies))
 	for _, body := range bodies {
 		mutated := ensureTrailingNewline(replaceRange(content, start, end, body))
+		// Equivalent mutant: a body that returns these values already.
+		if string(mutated) == string(ensureTrailingNewline(content)) { //gooze:ignore comparison
+			continue
+		}
+
 		mutations = append(mutations, m.Mutation{ID: mutationID(mutated), Source: source, Type: mgen.Body, MutatedCode: mutated})
 	}
 
 	return mutations
 }
 
-// returnBodies returns the bodies that return fixed values of results: zero
-// values, unless the body returns them already, and true, 1 or "gooze" for
-// the predeclared bool, number and string results, when there is one.
-func returnBodies(results []string, zeroAlready bool) []string {
+// returnBodies returns the bodies of fn that return fixed values of
+// results: zero values, unless the body returns them already, and true, 1
+// or "gooze" for the predeclared bool, number and string results, when there
+// is one, unless the body returns those already. A named result is zero in
+// the new body, so it stands for its zero; for an unnamed one *new(T) does,
+// unless a name of the signature shadows new or the type's package, when the
+// body that needs it is left out.
+func returnBodies(fn *ast.FuncDecl, results []string, zeroAlready bool, fset *token.FileSet, content []byte) []string {
+	zeros := zeroValues(results, resultNames(fn.Type), shadowsZero(fn))
+	others, changed := otherValues(zeros, results)
+
+	var bodies []string
+
+	if !zeroAlready && !slices.Contains(zeros, "") {
+		bodies = append(bodies, "{ return "+strings.Join(zeros, ", ")+" }")
+	}
+
+	if changed && !slices.Contains(others, "") && !returnsValues(fn.Body, others, fset, content) {
+		bodies = append(bodies, "{ return "+strings.Join(others, ", ")+" }")
+	}
+
+	return bodies
+}
+
+// zeroValues returns the zero value of each of results as code: its name
+// among names, when there are names, else *new(T), or "" when shadowed.
+func zeroValues(results, names []string, shadowed bool) []string {
 	zeros := make([]string, len(results))
-	others := make([]string, len(results))
+
+	for i, result := range results {
+		switch {
+		case names != nil:
+			zeros[i] = names[i]
+		case !shadowed:
+			zeros[i] = "*new(" + result + ")"
+		}
+	}
+
+	return zeros
+}
+
+// otherValues returns zeros with true, 1 or "gooze" for the predeclared bool,
+// number and string results, and whether there is one.
+func otherValues(zeros, results []string) ([]string, bool) {
+	others := slices.Clone(zeros)
 	changed := false
 
 	for i, result := range results {
-		zeros[i] = "*new(" + result + ")"
-		others[i] = zeros[i]
-
 		if value, ok := nonZero[result]; ok {
 			others[i], changed = value, true
 		}
 	}
 
-	var bodies []string
+	return others, changed
+}
 
-	if !zeroAlready {
-		bodies = append(bodies, "{ return "+strings.Join(zeros, ", ")+" }")
+// resultNames returns the names of the results of fn, when every result has
+// one other than _, or nil.
+func resultNames(fn *ast.FuncType) []string {
+	var names []string
+
+	for _, field := range fn.Results.List {
+		// Equivalent mutant: a length is never negative, so == 0 is <= 0.
+		if len(field.Names) == 0 { //gooze:ignore comparison
+			return nil
+		}
+
+		for _, name := range field.Names {
+			// A result named _ can't be read.
+			if name.Name == "_" {
+				return nil
+			}
+
+			names = append(names, name.Name)
+		}
 	}
 
-	if changed {
-		bodies = append(bodies, "{ return "+strings.Join(others, ", ")+" }")
+	return names
+}
+
+// shadowsZero reports whether a name fn's signature declares hides new, or
+// the package of a result type, from its body.
+func shadowsZero(fn *ast.FuncDecl) bool {
+	declared := map[string]bool{}
+
+	for _, list := range []*ast.FieldList{fn.Recv, fn.Type.TypeParams, fn.Type.Params, fn.Type.Results} {
+		if list == nil {
+			continue
+		}
+
+		for _, field := range list.List {
+			for _, name := range field.Names {
+				declared[name.Name] = true
+			}
+		}
 	}
 
-	return bodies
+	shadowed := declared["new"]
+
+	ast.Inspect(fn.Type.Results, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && declared[pkg.Name] {
+				shadowed = true
+			}
+		}
+
+		return true
+	})
+
+	return shadowed
+}
+
+// returnsValues reports whether body is a single return of values, with nil
+// or a zero literal standing for *new(T).
+func returnsValues(body *ast.BlockStmt, values []string, fset *token.FileSet, content []byte) bool {
+	ret, ok := body.List[0].(*ast.ReturnStmt)
+	// Equivalent mutant: the body isn't empty, so > 1 is != 1; a return of
+	// another count of values is a call's, which no value equals.
+	if !ok || len(body.List) > 1 || len(ret.Results) != len(values) { //gooze:ignore comparison,logical
+		return false
+	}
+
+	for i, result := range ret.Results {
+		start, end := nodeOffsets(fset, result)
+		code := string(content[start:end])
+
+		if code != values[i] && (!strings.HasPrefix(values[i], "*new(") || !zeroLiterals[code]) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // resultTypes returns the type of each result of fn, as code, once per name.
