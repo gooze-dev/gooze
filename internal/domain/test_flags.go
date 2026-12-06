@@ -27,7 +27,10 @@ func ParseTestFlags(entries []string) ([]string, error) {
 				return nil, notAFlag(flag)
 			}
 
+			// go test takes -test.x for -x too.
 			name, _, _ := strings.Cut(strings.TrimLeft(flag, "-"), "=")
+			name = strings.TrimPrefix(name, "test.")
+
 			if goozeTestFlags[name] {
 				return nil, fmt.Errorf("run.test_flags: gooze sets -%s itself or can't run with it", name)
 			}
