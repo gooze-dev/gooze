@@ -41,6 +41,9 @@ type buildChecks struct {
 	// ".", whose uses can't be counted.
 	selectors map[string]int
 	imports   map[string]bool
+	// reads indexes the reads of local variables and imports, which a
+	// branch mutant mustn't remove the last of.
+	reads     readIndex
 	dotImport bool
 	// subsumed counts the comparison mutants subsumption left out.
 	subsumed int
@@ -53,6 +56,7 @@ func newBuildChecks(file *ast.File, fset *token.FileSet, typed typeInfo) *buildC
 	checks := &buildChecks{typed: typed, fset: fset, unordered: map[int]bool{}, skipped: map[string]int{}}
 	checks.imports, checks.dotImport = fileImportNames(file), hasDotImport(file)
 	checks.selectors = selectorNames(file, checks.imports)
+	checks.reads = newReadIndex(file, fset, checks.imports)
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
@@ -175,7 +179,7 @@ func (c *buildChecks) keepBuilding(mutationType mgen.Type, mutations []m.Mutatio
 
 	mutations = dropStringOps(mutationType, mutations, n, fset, content, c.typed.strings)
 	mutations = slices.DeleteFunc(mutations, func(mutation m.Mutation) bool {
-		return c.breaksBuild(content, mutation.MutatedCode)
+		return c.breaksBuild(content, mutation.MutatedCode) || mutationType == mgen.Branch && c.reads.removesLastRead(content, mutation.MutatedCode)
 	})
 	c.skipped[mutationType.Name] += before - len(mutations)
 
