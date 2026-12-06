@@ -3,6 +3,7 @@ package domain
 import (
 	"cmp"
 	"context"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -64,7 +65,11 @@ func (w *workflow) funcCache(ctx context.Context, stats bool) *funcCache {
 func (c *funcCache) name(source rpt.Source, line int) string {
 	names, ok := c.byFile[source.Key()]
 	if !ok {
-		names, _ = c.locator.FuncNames(c.ctx, source)
+		names, ok = c.locator.FuncNames(c.ctx, source)
+		if !ok {
+			slog.Warn("Can't name the functions of a source that changed or is missing; its mutations count in its package only", "source", source.Key())
+		}
+
 		c.byFile[source.Key()] = names
 	}
 
@@ -167,9 +172,15 @@ func weakest(functions []FunctionStats, n int) []FunctionStats {
 }
 
 // Against counts the function's mutations that count against the score:
-// survived, not covered, timed out or skipped.
+// survived, not covered, skipped, or timed out unless timeouts count as
+// killed.
 func (f FunctionStats) Against() int {
-	return f.Survived + f.NotCovered + f.Timeout + f.Skipped
+	against := f.Survived + f.NotCovered + f.Skipped
+	if !f.TimeoutsKilled {
+		against += f.Timeout
+	}
+
+	return against
 }
 
 // median returns the middle of scores, or the mean of the middle two of an

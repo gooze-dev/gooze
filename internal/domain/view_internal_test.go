@@ -1,7 +1,11 @@
 package domain
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,7 +115,7 @@ func TestSummarizeView_Slowest(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("lists the slowest first, ties by place, mutagen and id", func(t *testing.T) {
-		summary, err := summarizeView(reports, nil, 4, nil)
+		summary, err := summarizeView(reports, summaryOptions{slowest: 4})
 		require.NoError(t, err)
 
 		assert.Equal(t, []SlowMutant{
@@ -123,7 +127,7 @@ func TestSummarizeView_Slowest(t *testing.T) {
 	})
 
 	t.Run("keeps a mutant no test ran out", func(t *testing.T) {
-		summary, err := summarizeView(reports, nil, 9, nil)
+		summary, err := summarizeView(reports, summaryOptions{slowest: 9})
 		require.NoError(t, err)
 
 		assert.Len(t, summary.Slowest, 5)
@@ -131,7 +135,7 @@ func TestSummarizeView_Slowest(t *testing.T) {
 	})
 
 	t.Run("lists one", func(t *testing.T) {
-		summary, err := summarizeView(reports, nil, 1, nil)
+		summary, err := summarizeView(reports, summaryOptions{slowest: 1})
 		require.NoError(t, err)
 
 		assert.Equal(t, "1", summary.Slowest[0].MutationID)
@@ -139,7 +143,7 @@ func TestSummarizeView_Slowest(t *testing.T) {
 	})
 
 	t.Run("collects none unasked", func(t *testing.T) {
-		summary, err := summarizeView(reports, nil, 0, nil)
+		summary, err := summarizeView(reports, summaryOptions{slowest: 0})
 		require.NoError(t, err)
 
 		assert.Empty(t, summary.Slowest)
@@ -154,4 +158,45 @@ func TestKeepSlowest(t *testing.T) {
 
 	assert.Equal(t, []SlowMutant{{Line: 5, Duration: 5}, {Line: 4, Duration: 4}, {Line: 3, Duration: 3}}, held)
 	assert.Empty(t, keepSlowest(nil, SlowMutant{Duration: 1}, 0), "none asked for")
+}
+
+func TestSummarizeView_Stats(t *testing.T) {
+	file := func(path string) rpt.Source {
+		return rpt.Source{Origin: &rpt.File{ShortPath: path, FullPath: "/p/" + path, Hash: path}}
+	}
+	reports, err := pkg.FromSlice([]m.Report{
+		{Source: file("calc/add.go"), Line: 4, Result: m.Result{mgen.Arithmetic: {{MutationID: "1", Status: rpt.Killed}, {MutationID: "2", Status: rpt.Survived}}}},
+		{Source: file("calc/add.go"), Line: 9, Result: m.Result{mgen.Arithmetic: {{MutationID: "3", Status: rpt.Killed}}}},
+		{Source: file("calc/gone.go"), Line: 2, Result: m.Result{mgen.Arithmetic: {{MutationID: "4", Status: rpt.Survived}}}},
+	})
+	require.NoError(t, err)
+
+	locator := lineFuncs{"calc/add.go": {4: "Add", 9: "Sub"}}
+
+	var logs bytes.Buffer
+
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	summary, err := summarizeView(reports, summaryOptions{funcs: newFuncCache(context.Background(), locator)})
+	require.NoError(t, err)
+
+	require.NotNil(t, summary.Stats)
+	assert.Equal(t, []PackageStats{{
+		Package: "./calc", Files: 2, Functions: 2,
+		Summary:     rpt.Summary{Total: 4, Killed: 2, Survived: 2},
+		MedianScore: 0.75, MinScore: 0.5, Scored: true,
+	}}, summary.Stats.Packages, "a source that is gone counts in its package, not in a function")
+	assert.Equal(t, 1, strings.Count(logs.String(), "source=calc/gone.go"), "warned about once")
+	assert.NotContains(t, logs.String(), "calc/add.go")
+	assert.Equal(t, []FunctionStats{{Path: "calc/add.go", Name: "Add", Summary: counts(1, 1)}}, summary.Stats.Weakest)
+
+	summary, err = summarizeView(reports, summaryOptions{funcs: newFuncCache(context.Background(), locator), timeoutsKilled: true})
+	require.NoError(t, err)
+	assert.True(t, summary.Stats.Packages[0].TimeoutsKilled, "threshold.timeouts: killed")
+
+	summary, err = summarizeView(reports, summaryOptions{slowest: 0})
+	require.NoError(t, err)
+	assert.Nil(t, summary.Stats, "not asked for")
 }

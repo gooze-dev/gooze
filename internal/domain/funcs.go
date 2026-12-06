@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/token"
 
+	m "gooze.dev/pkg/gooze/internal/model"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
 
@@ -93,28 +94,73 @@ type FuncLocator interface {
 
 var _ FuncLocator = (*mutagen)(nil)
 
-// FuncNames reads and parses source when it still has its report's hash.
+// maxNamedSource is the largest source file FuncNames reads.
+const maxNamedSource = 10 << 20
+
+// FuncNames reads and parses source when it still has its report's hash:
+// first at its short path from the working directory, since reports from CI
+// name the CI's full paths, then at its full path. It reads only a regular
+// file of at most maxNamedSource bytes, so a report can't point it at a pipe
+// or a device.
 func (mg *mutagen) FuncNames(ctx context.Context, source rpt.Source) (func(line int) string, bool) {
 	if source.Origin == nil {
 		return nil, false
 	}
 
-	content, fset, file, err := mg.loadSourceAST(ctx, source)
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(content)) != source.Origin.Hash {
-		return nil, false
+	for _, path := range []string{source.Origin.ShortPath, source.Origin.FullPath} {
+		content := mg.readNamedSource(ctx, path)
+		if content == nil || fmt.Sprintf("%x", sha256.Sum256(content)) != source.Origin.Hash {
+			continue
+		}
+
+		fset := token.NewFileSet()
+
+		file, err := mg.Parse(ctx, fset, path, content)
+		if err != nil {
+			return nil, false
+		}
+
+		return buildFuncIndex(file, fset).name, true
 	}
 
-	return buildFuncIndex(file, fset).name, true
+	return nil, false
+}
+
+// readNamedSource reads path when it is a regular file small enough to name,
+// or returns nil.
+func (mg *mutagen) readNamedSource(ctx context.Context, path string) []byte {
+	info, err := mg.FileInfo(ctx, m.Path(path))
+	// Equivalent mutant: a file of exactly the cap is read either way.
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxNamedSource { //gooze:ignore comparison
+		return nil
+	}
+
+	content, err := mg.ReadFile(ctx, m.Path(path))
+	if err != nil {
+		return nil
+	}
+
+	return content
 }
 
 // name returns the name of the function around line, Type.Name for a
 // method, or "" outside any function.
+//
+// A file may declare several init or _ functions, so those are named with
+// their line too, e.g. init:12.
 func (ix funcIndex) name(line int) string {
-	names := ix.at(line)
-	// Equivalent mutant: a length is never negative.
-	if len(names) == 0 { //gooze:ignore comparison
-		return ""
+	for _, span := range ix {
+		if line < span.start || line > span.end {
+			continue
+		}
+
+		name := span.names[len(span.names)-1]
+		if name == "init" || name == "_" {
+			return fmt.Sprintf("%s:%d", name, span.start)
+		}
+
+		return name
 	}
 
-	return names[len(names)-1]
+	return ""
 }
