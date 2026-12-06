@@ -217,7 +217,12 @@ func formatRunTiming(timing domain.RunTiming) string {
 		text += fmt.Sprintf(", %s in %d %s", roundDuration(timing.TimeoutTime), timing.Timeouts, noun)
 	}
 
-	return text + fmt.Sprintf("; slowest package %s (%s of tests)", timing.SlowestPackage, roundDuration(timing.SlowestPackageTime))
+	text += fmt.Sprintf("; slowest package %s (%s of tests)", timing.SlowestPackage, roundDuration(timing.SlowestPackageTime))
+	if timing.SlowestMutant != "" {
+		text += fmt.Sprintf(", slowest mutant %s (%s)", timing.SlowestMutant, roundDuration(timing.SlowestMutantTime))
+	}
+
+	return text
 }
 
 // roundDuration rounds d to whole seconds from 10s on, else to two

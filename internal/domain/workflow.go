@@ -1563,6 +1563,12 @@ func (w *workflow) collectResults(
 			continue
 		}
 
+		if outcome.ran {
+			collected.timing.add(packageOf(outcome.mutation.Source.Key()), outcome.elapsed, outcome.retried, timedOut(outcome.result))
+			collected.timing.addMutant(fmt.Sprintf("%s:%d", outcome.mutation.Source.Key(), outcome.mutation.Line), outcome.elapsed)
+			outcome.result = withDuration(outcome.result, outcome.mutation, outcome.elapsed)
+		}
+
 		if err := reports.Append(buildReport(outcome.mutation, outcome.result, scopeOf(outcome.mutation.Source))); err != nil {
 			slog.Error("failed to append report to filespill", "path", reports.Path(), "error", err)
 
@@ -1570,10 +1576,6 @@ func (w *workflow) collectResults(
 			stop(collected.spillErr)
 
 			continue
-		}
-
-		if outcome.ran {
-			collected.timing.add(packageOf(outcome.mutation.Source.Key()), outcome.elapsed, outcome.retried, timedOut(outcome.result))
 		}
 
 		w.progress.DisplayCompletedTestInfo(ctx, outcome.mutation, outcome.result)

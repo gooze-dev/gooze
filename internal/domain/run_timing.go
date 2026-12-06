@@ -25,6 +25,10 @@ type RunTiming struct {
 	// SlowestPackageTime of it.
 	SlowestPackage     string
 	SlowestPackageTime time.Duration
+	// SlowestMutant is the file:line of the mutant whose tests took the
+	// longest, SlowestMutantTime.
+	SlowestMutant     string
+	SlowestMutantTime time.Duration
 }
 
 // timingTally adds up the time of each tested mutant; the run's collector
@@ -68,4 +72,23 @@ func timedOut(result m.Result) bool {
 	}
 
 	return false
+}
+
+// addMutant records that the mutant at place took elapsed.
+func (t *timingTally) addMutant(place string, elapsed time.Duration) {
+	if elapsed > t.timing.SlowestMutantTime {
+		t.timing.SlowestMutant, t.timing.SlowestMutantTime = place, elapsed
+	}
+}
+
+// withDuration returns result with elapsed as the duration of mutation's
+// outcome.
+func withDuration(result m.Result, mutation m.Mutation, elapsed time.Duration) m.Result {
+	for i, outcome := range result[mutation.Type] {
+		if outcome.MutationID == mutation.ID {
+			result[mutation.Type][i].Duration = elapsed
+		}
+	}
+
+	return result
 }

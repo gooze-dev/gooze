@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -719,6 +720,7 @@ func encodeResult(result m.Result) []rpt.Result {
 				Err:        errString,
 				KilledBy:   res.KilledBy,
 				Rule:       res.Rule,
+				DurationMS: res.Duration.Milliseconds(),
 			})
 		}
 
@@ -747,6 +749,7 @@ func decodeResult(entries []rpt.Result) m.Result {
 				Err:        nil,
 				KilledBy:   mut.KilledBy,
 				Rule:       mut.Rule,
+				Duration:   time.Duration(mut.DurationMS) * time.Millisecond,
 			})
 		}
 	}

@@ -76,3 +76,25 @@ func TestTimingTally_RetriedTimeoutsCount(t *testing.T) {
 	assert.Equal(t, 20*time.Second, tally.timing.TimeoutTime)
 	assert.Equal(t, 1, tally.timing.Timeouts, "the mutants that ended timed out")
 }
+
+func TestTimingTally_SlowestMutant(t *testing.T) {
+	var tally timingTally
+
+	tally.addMutant("a.go:3", time.Second)
+	tally.addMutant("b.go:7", 3*time.Second)
+	tally.addMutant("a.go:9", 2*time.Second)
+	tally.addMutant("c.go:1", 3*time.Second)
+
+	assert.Equal(t, "b.go:7", tally.timing.SlowestMutant, "a tie keeps the first")
+	assert.Equal(t, 3*time.Second, tally.timing.SlowestMutantTime)
+}
+
+func TestWithDuration(t *testing.T) {
+	mutation := m.Mutation{ID: "b", Type: mgen.Arithmetic}
+	result := m.Result{mgen.Arithmetic: {{MutationID: "a"}, {MutationID: "b", Status: rpt.Killed}, {MutationID: "c"}}}
+
+	got := withDuration(result, mutation, 2*time.Second)
+	assert.Equal(t, 2*time.Second, got[mgen.Arithmetic][1].Duration)
+	assert.Zero(t, got[mgen.Arithmetic][0].Duration, "another mutant")
+	assert.Zero(t, got[mgen.Arithmetic][2].Duration, "another mutant")
+}

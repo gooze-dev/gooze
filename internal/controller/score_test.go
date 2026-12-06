@@ -289,8 +289,9 @@ func TestFormatRunTiming(t *testing.T) {
 				Elapsed: 179*time.Second + 400*time.Millisecond, Testing: 172 * time.Second,
 				TestTime: 568 * time.Second, Tested: 591, TimeoutTime: 35 * time.Second, Timeouts: 7,
 				SlowestPackage: "./spectator/writer", SlowestPackageTime: 301 * time.Second,
+				SlowestMutant: "spectator/writer/writer.go:101", SlowestMutantTime: 5 * time.Second,
 			},
-			"Time: 2m59s, testing mutants 2m52s: 0.96s of tests per mutant, 35s in 7 timeouts; slowest package ./spectator/writer (5m1s of tests)",
+			"Time: 2m59s, testing mutants 2m52s: 0.96s of tests per mutant, 35s in 7 timeouts; slowest package ./spectator/writer (5m1s of tests), slowest mutant spectator/writer/writer.go:101 (5s)",
 		},
 		"short, no timeouts": {
 			domain.RunTiming{
