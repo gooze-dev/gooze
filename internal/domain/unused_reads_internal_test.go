@@ -175,3 +175,17 @@ func TestReadIndex_RemovesLastRead_AReadAtTheEnd(t *testing.T) {
 	assert.False(t, ix.removesLastRead(start, start+len(clause), []byte(src), []byte(strings.Replace(src, clause, "", 1))),
 		"ys[0] = 2 reads ys right where the change ends")
 }
+
+func TestNewReadIndex_SkipsCgo(t *testing.T) {
+	src := "package p\n\nimport \"C\"\n\nfunc F(b bool) int {\n\tif b {\n\t\treturn int(C.one())\n\t}\n\n\treturn 0\n}\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	require.NoError(t, err)
+
+	ix := newReadIndex(file, fset, fileImportNames(file))
+	clause := "if b {\n\t\treturn int(C.one())\n\t}\n\n\t"
+	start := strings.Index(src, clause)
+
+	assert.False(t, ix.removesLastRead(start, start+len(clause), []byte(src), []byte(strings.Replace(src, clause, "", 1))),
+		"an unused import \"C\" builds")
+}

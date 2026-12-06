@@ -42,7 +42,8 @@ func newReadIndex(file *ast.File, fset *token.FileSet, imports map[string]bool) 
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok {
-			if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil && imports[id.Name] {
+			// An unused import "C" builds: cgo doesn't check it.
+			if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil && imports[id.Name] && id.Name != "C" {
 				// Equivalent mutant: no change starts at an offset of 1 or below.
 				ix.add(readKey{name: id.Name, decl: -1}, offset(id.Pos())) //gooze:ignore numbers,unary
 			}
