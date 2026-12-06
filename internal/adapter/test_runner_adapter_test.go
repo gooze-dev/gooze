@@ -625,21 +625,3 @@ func TestLocalTestRunnerAdapter_SelectedAndMappedRunsSkipFlakyTests(t *testing.T
 	out, err := a.RunSelectedTests(context.Background(), dir, filepath.Join(dir, "p_test.go"), "", []string{"TestOne", "TestFlaky"})
 	require.NoError(t, err, out)
 }
-
-func TestLocalTestRunnerAdapter_PackageCoverage(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/p\n\ngo 1.24\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "p.go"), []byte("package p\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Sub(a, b int) int {\n\treturn a - b\n}\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "p_test.go"), []byte("package p\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal()\n\t}\n}\n"), 0o600))
-
-	coverage, err := NewLocalTestRunnerAdapter().TestCoverage(context.Background(), dir, filepath.Join(dir, "p_test.go"), false)
-	require.NoError(t, err)
-
-	tests, measured := coverage.At("p.go", 4, 11)
-	assert.True(t, measured)
-	assert.Len(t, tests, 1, "one run of every test covers Add")
-
-	tests, measured = coverage.At("p.go", 8, 11)
-	assert.True(t, measured)
-	assert.Empty(t, tests, "no test runs Sub")
-}

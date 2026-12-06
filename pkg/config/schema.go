@@ -174,8 +174,8 @@ func testRunFields() []Field {
 			Doc: "Derives each package's mutant timeout from how long its tests take without any mutation: this many times as long, at least 30 seconds and at most run.mutation_timeout, so a mutant that loops forever stops early in a fast suite. With run.baseline_runs above 1 the slowest run counts. 0, the default, uses run.mutation_timeout for every mutant. The baseline doesn't rebuild a package the build cache holds, while each mutant does, so leave room for the build: 10 or more with -race, cgo or large packages, and more with a high run.parallel. A mutant that times out is stored like any result.",
 		},
 		{
-			Name: "diff_coverage", Kind: KindBool, Default: true,
-			Doc: "In a --diff run, run each package's tests once with a coverage profile and report mutants on lines no test runs as not covered without testing them. Code a test runs only in a binary it builds isn't seen; the deep-copy workspace and run.test_selection: covering don't use it.",
+			Name: "diff_coverage", Kind: KindBool, Default: false,
+			Doc: "In a --diff run, run each package's tests once with a coverage profile and report mutants on lines no test runs as not covered without testing them. not_covered doesn't count toward threshold max_survivors, so gate those runs on the score too. A test that runs code in a subprocess without passing on its environment (GOCOVERDIR) isn't seen: use the deep-copy workspace, which leaves this out, for such tests. run.test_selection: covering maps per test instead. Stored not_covered results stay until the file or its package's tests change.",
 		},
 		{
 			Name: "timeout_retries", Kind: KindInt, Default: 0, Min: new(0),
