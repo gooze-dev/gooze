@@ -49,6 +49,8 @@ var (
 	Loop = Type{Name: "loop", Version: 1}
 	// Return replaces returned values with their zero value (nil, 0, "", false).
 	Return = Type{Name: "return", Version: 1}
+	// Strings mutates string literals ("text" -> "", "" -> "gooze").
+	Strings = Type{Name: "strings", Version: 1}
 )
 
 // Mutagen describes a mutagen for users.
@@ -77,6 +79,7 @@ func All() []Mutagen {
 		{Type: Statement, Doc: "Deletes statements (assignments, calls, defer, go, channel sends); declarations with := are kept."},
 		{Type: Loop, Doc: "Mutates loops (boundary conditions, body removal, break and continue removal, recursive calls), never so that a loop runs forever."},
 		{Type: Return, Doc: `Replaces each returned value with its type's zero value: an error with nil, a computed number, string or bool with 0, "" or false, a pointer, slice, map, channel, func or interface with nil. It takes the zero of the function's result type, so a custom error becomes nil, and leaves out values already zero, numeric and bool literals (numbers and boolean change those) and recursive calls (loop). Needs type information.`},
+		{Type: Strings, Doc: `Replaces string literals with "" and "" with "gooze", except import paths, struct tags, literals that are indexed or sliced, and keys or case values that would equal another.`},
 	}
 }
 
