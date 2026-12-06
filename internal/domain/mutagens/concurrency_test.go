@@ -13,12 +13,11 @@ import (
 )
 
 func TestGenerateConcurrencyMutations_LockPairs(t *testing.T) {
-	body := "mu.Lock()\ndefer mu.Unlock()\nn++\nrw.RLock()\nn--\nrw.RUnlock()\nother.Lock()\nmu.Unlock()"
+	body := "s.mu.Lock()\ndefer s.mu.Unlock()\nn++\ns.rw.RLock()\nn--\ns.rw.RUnlock()\ns.other.Lock()\nx.Unlock()"
 
 	assert.Equal(t, []string{
-		"-mu.Lock(); defer mu.Unlock()", // both lines go
-		"n--",                           // rw.RLock() and rw.RUnlock() go
-		"rw.Lock(); n--; rw.Unlock()",
+		"-s.mu.Lock(); defer s.mu.Unlock()", // both lines go
+		"n--",                               // rw.RLock() and rw.RUnlock() go
 	}, mutantsOf(t, GenerateConcurrencyMutations, body), "a lock and its unlock on the same receiver; other.Lock has none")
 }
 
@@ -32,8 +31,8 @@ func TestGenerateConcurrencyMutations_Atomics(t *testing.T) {
 func TestGenerateConcurrencyMutations_Channels(t *testing.T) {
 	body := "c = make(chan int)\nc = make(chan int, 4)\nc = make(chan int, 0)\nm := make(map[int]int)\n_ = m"
 
-	assert.Equal(t, []string{"c = make(chan int)", "c = make(chan int, 1)"}, mutantsOf(t, GenerateConcurrencyMutations, body),
-		"buffered and back; a size of 0 is unbuffered already; not a map")
+	assert.Equal(t, []string{"c = make(chan int, 1)"}, mutantsOf(t, GenerateConcurrencyMutations, body),
+		"an unbuffered channel made buffered; numbers changes a size; not a map")
 }
 
 // concurrencySrc uses locks, atomics and channels as real code does.
@@ -75,7 +74,7 @@ func Pipe() (chan int, chan int) {
 
 func TestGenerateConcurrencyMutations_MutantsBuild(t *testing.T) {
 	mutations := generateAll(t, GenerateConcurrencyMutations, concurrencySrc)
-	assert.Len(t, mutations, 7, "the Mutex pair, the RWMutex pair twice, two atomics, two channels")
+	assert.Len(t, mutations, 5, "the Mutex pair, the RWMutex pair, two atomics, the unbuffered channel")
 
 	for _, mutation := range mutations {
 		fset := token.NewFileSet()
@@ -90,13 +89,13 @@ func TestGenerateConcurrencyMutations_MutantsBuild(t *testing.T) {
 
 func TestGenerateConcurrencyMutations_NotLockPairs(t *testing.T) {
 	for name, body := range map[string]string{
-		"another receiver, after":     "a.Lock()\nb.Unlock()",
-		"another receiver, before":    "b.Lock()\na.Unlock()",
-		"a read lock, a write unlock": "rw.RLock()\nrw.Unlock()",
-		"a write lock, a read unlock": "rw.Lock()\nrw.RUnlock()",
-		"a lock with an argument":     "mu.Lock(n)\nmu.Unlock()",
+		"another receiver, after":     "s.a.Lock()\ns.b.Unlock()",
+		"another receiver, before":    "s.b.Lock()\ns.a.Unlock()",
+		"a read lock, a write unlock": "s.rw.RLock()\ns.rw.Unlock()",
+		"a write lock, a read unlock": "s.rw.Lock()\ns.rw.RUnlock()",
+		"a lock with an argument":     "s.mu.Lock(n)\ns.mu.Unlock()",
 		"a function, not a method":    "Lock()\nUnlock()",
-		"no unlock":                   "mu.Lock()\nn++",
+		"no unlock":                   "s.mu.Lock()\nn++",
 	} {
 		assert.Empty(t, mutantsOf(t, GenerateConcurrencyMutations, body), name)
 	}
@@ -129,4 +128,32 @@ func TestGenerateConcurrencyMutations_NotChannels(t *testing.T) {
 	} {
 		assert.Empty(t, mutantsOf(t, GenerateConcurrencyMutations, body), name)
 	}
+}
+
+func TestGenerateConcurrencyMutations_PairsThatMustStay(t *testing.T) {
+	for name, body := range map[string]string{
+		"an unlock in between":              "s.mu.Lock()\nif n > 0 {\ns.mu.Unlock()\nreturn\n}\nn++\ns.mu.Unlock()",
+		"a read unlock later":               "s.mu.Lock()\ndefer s.mu.Unlock()\nif n > 0 {\ns.mu.RUnlock()\n}",
+		"a read lock later":                 "s.mu.Lock()\ndefer s.mu.Unlock()\nif n > 0 {\ns.mu.RLock()\n}",
+		"a lock later":                      "s.mu.Lock()\ndefer s.mu.Unlock()\nif n > 0 {\ns.mu.Lock()\n}",
+		"a mutex in a variable":             "var mu sync.Mutex\nmu.Lock()\nn++\nmu.Unlock()\n_ = &mu",
+		"a deferred unlock, then an unlock": "s.mu.Lock()\ndefer s.mu.Unlock()\ns.mu.Unlock()\nn++\ns.mu.Lock()",
+		"a local mutex used only there":     "var mu sync.Mutex\nmu.Lock()\nn++\nmu.Unlock()",
+	} {
+		assert.Empty(t, mutantsOf(t, GenerateConcurrencyMutations, body), name)
+	}
+
+	for name, body := range map[string]string{
+		"another receiver in between": "s.mu.Lock()\ns.other.Lock()\nn++\ns.mu.Unlock()",
+		"another call in between":     "s.mu.Lock()\nf()\ns.mu.Unlock()",
+		"another method in between":   "s.mu.Lock()\ns.mu.String()\ns.mu.Unlock()",
+	} {
+		assert.Len(t, mutantsOf(t, GenerateConcurrencyMutations, body), 1, name)
+	}
+}
+
+func TestGenerateConcurrencyMutations_Clauses(t *testing.T) {
+	body := "switch n {\ncase 1:\ns.mu.Lock()\nn++\ns.mu.Unlock()\n}\nselect {\ncase <-c:\ns.mu.Lock()\ndefer s.mu.Unlock()\n}"
+
+	assert.Len(t, mutantsOf(t, GenerateConcurrencyMutations, body), 2, "a pair in a case clause and in a select clause")
 }
