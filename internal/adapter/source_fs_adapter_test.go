@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -598,10 +599,8 @@ func TestLocalSourceFSAdapter_Stream(t *testing.T) {
 
 		sourceCh, errc := adapter.Stream(ctx, []m.Path{m.Path(root)})
 
-		for range sourceCh { //nolint:revive // draining the (possibly empty) stream
-		}
-
-		require.ErrorIs(t, <-errc, context.Canceled)
+		_, err := drainStream(t, sourceCh, errc)
+		require.ErrorIs(t, err, context.Canceled)
 	})
 }
 
@@ -763,4 +762,88 @@ func TestRelativeToCwd(t *testing.T) {
 
 	_, ok = relativeToCwd("a.go")
 	assert.False(t, ok, "no working directory to be relative to")
+}
+
+func TestLocalSourceFSAdapter_Stream_ReportsTheErrorAfterTheSources(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	sources, errc := NewLocalSourceFSAdapter().Stream(context.Background(), []m.Path{"./..."}, "[")
+
+	_, err := drainStream(t, sources, errc)
+	require.Error(t, err, "the bad pattern")
+}
+
+// drainStream reads every source of a Stream, then its error, and fails the
+// test when they don't end within 10 seconds.
+func drainStream(t *testing.T, sources <-chan rpt.Source, errc <-chan error) ([]rpt.Source, error) {
+	t.Helper()
+
+	type result struct {
+		sources []rpt.Source
+		err     error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		var got []rpt.Source
+		for source := range sources {
+			got = append(got, source)
+		}
+
+		done <- result{got, <-errc}
+	}()
+
+	select {
+	case r := <-done:
+		return r.sources, r.err
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream never ends: its error waits for a reader")
+
+		return nil, nil
+	}
+}
+
+func TestLocalSourceFSAdapter_Get_NoRoots(t *testing.T) {
+	sources, err := NewLocalSourceFSAdapter().Get(context.Background(), nil, "[")
+	require.NoError(t, err, "nothing to scan, so no pattern is read")
+	assert.Empty(t, sources)
+}
+
+func TestLocalSourceFSAdapter_Get_ScansDirsNamedAfterSkippedOnes(t *testing.T) {
+	root := t.TempDir()
+	writeNestedFile(t, filepath.Join(root, "go.mod"), "module example\n")
+	writeNestedFile(t, filepath.Join(root, "web", "a.go"), "package web\n")
+	writeNestedFile(t, filepath.Join(root, "vendor", "v.go"), "package v\n")
+	t.Chdir(root)
+
+	sources, err := NewLocalSourceFSAdapter().Get(context.Background(), []m.Path{"./..."}, "")
+	require.NoError(t, err)
+	require.Len(t, sources, 1, "web sorts after vendor and testdata but isn't skipped; an empty pattern ignores nothing")
+	assert.Equal(t, "web/a.go", sources[0].Origin.ShortPath)
+}
+
+func TestLocalSourceFSAdapter_DetectTestFile_OnlyForGoSources(t *testing.T) {
+	dir := t.TempDir()
+	writeNestedFile(t, filepath.Join(dir, "x_test.go"), "package p\n")
+
+	for _, name := range []string{"a.c", "a.md"} {
+		testPath, err := NewLocalSourceFSAdapter().DetectTestFile(context.Background(), m.Path(filepath.Join(dir, name)))
+		require.NoError(t, err)
+		assert.Empty(t, testPath, name)
+	}
+}
+
+func TestLocalSourceFSAdapter_CopyDir_SkipsGitAndNodeModules(t *testing.T) {
+	src := t.TempDir()
+	writeNestedFile(t, filepath.Join(src, ".git", "HEAD"), "ref\n")
+	writeNestedFile(t, filepath.Join(src, "node_modules", "x.js"), "x\n")
+	writeNestedFile(t, filepath.Join(src, ".cache", "c"), "c\n")
+
+	dst := filepath.Join(t.TempDir(), "copy")
+	require.NoError(t, NewLocalSourceFSAdapter().CopyDir(context.Background(), m.Path(src), m.Path(dst)))
+
+	assert.NoDirExists(t, filepath.Join(dst, ".git"))
+	assert.NoDirExists(t, filepath.Join(dst, "node_modules"))
+	assert.FileExists(t, filepath.Join(dst, ".cache", "c"), ".cache sorts ahead of .git and is copied")
 }
