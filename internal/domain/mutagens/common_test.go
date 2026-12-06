@@ -14,7 +14,7 @@ import (
 )
 
 func TestOffsetForPos(t *testing.T) {
-	booleanPath := filepath.Join("..", "..", "..", "examples", "boolean", "main.go")
+	booleanPath := filepath.Join("..", "..", "..", "testdata", "examples", "boolean", "main.go")
 	content, err := os.ReadFile(booleanPath)
 	if err != nil {
 		t.Fatalf("failed to read %s: %v", booleanPath, err)

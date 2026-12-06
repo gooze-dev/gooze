@@ -541,7 +541,7 @@ func examplePath(t *testing.T, elem ...string) string {
 	require.NoError(t, err)
 
 	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
-	parts := append([]string{repoRoot, "examples"}, elem...)
+	parts := append([]string{repoRoot, "testdata", "examples"}, elem...)
 
 	return filepath.Join(parts...)
 }

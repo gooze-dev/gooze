@@ -16,7 +16,7 @@ import (
 )
 
 func TestGenerateArithmeticMutations(t *testing.T) {
-	basicPath := filepath.Join("..", "..", "..", "examples", "basic", "main.go")
+	basicPath := filepath.Join("..", "..", "..", "testdata", "examples", "basic", "main.go")
 	content, err := os.ReadFile(basicPath)
 	if err != nil {
 		t.Fatalf("failed to read %s: %v", basicPath, err)
