@@ -209,6 +209,7 @@ func TestSummarizeView_PseudoTested(t *testing.T) {
 		{Source: source, Line: 9, Result: m.Result{mgen.Body: {{MutationID: "3", Status: rpt.Survived}, {MutationID: "4", Status: rpt.Killed}}}},
 		{Source: source, Line: 12, Result: m.Result{mgen.Body: {{MutationID: "5", Status: rpt.NotCovered}}}},
 		{Source: source, Line: 15, Result: m.Result{mgen.Arithmetic: {{MutationID: "6", Status: rpt.Survived}}}},
+		{Source: source, Line: 18, Result: m.Result{mgen.Body: {{MutationID: "7", Status: rpt.Survived}, {MutationID: "8", Status: rpt.Timeout}}}},
 	})
 	require.NoError(t, err)
 
@@ -216,9 +217,18 @@ func TestSummarizeView_PseudoTested(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []PseudoTested{{Path: "a.go", Line: 3, Function: "Add", Mutants: 2}}, summary.PseudoTested,
-		"every body mutant of Add survived; one of line 9 was killed, line 12's ran no test, line 15 has no body mutant")
+		"every body mutant of Add survived; one of line 9 was killed, line 12's ran no test, line 15 has no body mutant, line 18's hung the tests")
 
 	summary, err = summarizeView(reports, summaryOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []PseudoTested{{Path: "a.go", Line: 3, Mutants: 2}}, summary.PseudoTested, "without names")
+}
+
+func TestNamesShown(t *testing.T) {
+	assert.True(t, namesShown(ViewArgs{}), "the default text summary")
+	assert.True(t, namesShown(ViewArgs{Format: FormatGitHub}), "annotations, then the text summary")
+	assert.False(t, namesShown(ViewArgs{Summary: true}), "a brief summary lists no function")
+	assert.False(t, namesShown(ViewArgs{Format: FormatSARIF}))
+	assert.True(t, namesShown(ViewArgs{Format: FormatMetrics, Writes: []ReportWrite{{Format: FormatSARIF}, {Format: FormatText}}}), "a text file holds the whole summary")
+	assert.False(t, namesShown(ViewArgs{Summary: true, Writes: []ReportWrite{{Format: FormatCodeClimate}}}))
 }

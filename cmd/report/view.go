@@ -27,12 +27,17 @@ arguments, relative to the module root:
 
 Use --all to list every mutation with its status and diff instead.
 
+Ahead of the survivors, the text summary lists the pseudo-tested functions:
+those whose every body mutant (--mutagens body) survived, so tests run them,
+yet none notices them gutted.
+
 --by-line lists the survivors once per line of a file, because one test usually
 kills them all, as "path:line: 5 survived (comparison ×4, numbers): original ->
 >= 0, == 0, <= 0, < 0, > 1", with what the mutated lines share left out.
 
 --summary keeps the text summary short for a CI log: the per-file table, the
-score and the threshold verdict, without the survivors and build errors.
+score and the threshold verdict, without the pseudo-tested functions, the
+survivors and the build errors.
 --top N lists only the N files with the most mutations against the score in the
 table; the total and the score still count every file. Under GitLab CI
 (GITLAB_CI=true), the table, the survivors and the build errors are collapsible

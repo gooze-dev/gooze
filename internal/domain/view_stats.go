@@ -67,7 +67,7 @@ func (c *funcCache) name(source rpt.Source, line int) string {
 	if !ok {
 		names, ok = c.locator.FuncNames(c.ctx, source)
 		if !ok {
-			slog.Warn("Can't name the functions of a source that changed or is missing; its mutations count in its package only", "source", source.Key())
+			slog.Warn("Can't name the functions of a source that changed or is missing; its mutations are shown by package and line only", "source", source.Key())
 		}
 
 		c.byFile[source.Key()] = names

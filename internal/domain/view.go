@@ -141,7 +141,9 @@ func (w *workflow) showScope(ctx context.Context, args ViewArgs) (MutationScore,
 		return MutationScore{}, nil, fmt.Errorf("load the partial run: %w", err)
 	}
 
-	summary, err := summarizeScope(reports, args, selection, w.funcCache(ctx, args.Stats), w.funcCache(ctx, true))
+	funcs := w.funcCache(ctx, args.Stats)
+
+	summary, err := summarizeScope(reports, args, selection, funcs, cmp.Or(funcs, w.funcCache(ctx, namesShown(args))))
 	if err != nil {
 		return MutationScore{}, nil, err
 	}
@@ -679,4 +681,14 @@ func firstChange(report m.Report) rpt.Change {
 	}
 
 	return rpt.Change{}
+}
+
+// namesShown reports whether a view of args shows the names of pseudo-tested
+// functions: a full text summary on Output, or a text file written besides.
+func namesShown(args ViewArgs) bool {
+	if !args.Summary && (args.Format == "" || args.Format == FormatText || args.Format == FormatGitHub) {
+		return true
+	}
+
+	return slices.ContainsFunc(args.Writes, func(write ReportWrite) bool { return write.Format == FormatText })
 }
