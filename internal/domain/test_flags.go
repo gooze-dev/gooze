@@ -89,3 +89,24 @@ func (w *workflow) setBuildTags(args EstimateArgs) {
 		w.buildTags.SetBuildTags(args.BuildTags)
 	}
 }
+
+// coverageFlags make go test instrument the files on disk and ignore
+// -overlay.
+var coverageFlags = map[string]bool{"cover": true, "coverpkg": true, "coverprofile": true, "covermode": true}
+
+// CheckGoFlags reports a coverage flag in goflags, the GOFLAGS of the
+// environment, which every go test of the run would get: with it the tests
+// never see a mutant.
+func CheckGoFlags(goflags string) error {
+	for _, flag := range strings.Fields(goflags) {
+		// go test takes -test.x for -x too.
+		name, _, _ := strings.Cut(strings.TrimLeft(flag, "-"), "=")
+		name = strings.TrimPrefix(name, "test.")
+
+		if coverageFlags[name] {
+			return fmt.Errorf("GOFLAGS: -%s makes go test ignore gooze's overlay, so no mutant would be tested; unset it for gooze", name)
+		}
+	}
+
+	return nil
+}

@@ -1188,3 +1188,14 @@ func TestRunCmd_ComparisonSubsumption(t *testing.T) {
 		})
 	}
 }
+
+func TestRunCmd_CoverageInGOFLAGSIsAUsageError(t *testing.T) {
+	t.Setenv("GOFLAGS", "-cover")
+
+	err := diffRunCmd(t, domainmocks.NewMockWorkflow(t), "run", "./...")
+
+	var coded *m.CodedError
+	require.ErrorAs(t, err, &coded)
+	assert.Equal(t, m.ExitUsage, coded.Code)
+	assert.ErrorContains(t, err, "GOFLAGS: -cover")
+}

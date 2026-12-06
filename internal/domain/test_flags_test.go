@@ -136,3 +136,27 @@ func TestWorkflow_BuildTagsNeedNoReceiver(t *testing.T) {
 	wf := domain.NewWorkflow(domainmocks.NewMockSourceFSAdapter(t), domainmocks.NewMockReportStore(t), reporter, domainmocks.NewMockOrchestrator(t), domainmocks.NewMockMutagen(t))
 	require.EqualError(t, wf.Estimate(context.Background(), domain.EstimateArgs{BuildTags: []string{"integration"}}), "no ui")
 }
+
+func TestCheckGoFlags(t *testing.T) {
+	for name, tc := range map[string]struct {
+		goflags string
+		err     string
+	}{
+		"empty":         {"", ""},
+		"tags":          {"-tags=integration -mod=mod", ""},
+		"cover":         {"-cover", "GOFLAGS: -cover makes go test ignore gooze's overlay, so no mutant would be tested; unset it for gooze"},
+		"coverpkg":      {"-mod=mod -coverpkg=./...", "GOFLAGS: -coverpkg makes go test ignore gooze's overlay, so no mutant would be tested; unset it for gooze"},
+		"test binary's": {"-test.coverprofile=c.out", "GOFLAGS: -coverprofile makes go test ignore gooze's overlay, so no mutant would be tested; unset it for gooze"},
+		"double dash":   {"--covermode=atomic", "GOFLAGS: -covermode makes go test ignore gooze's overlay, so no mutant would be tested; unset it for gooze"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := domain.CheckGoFlags(tc.goflags)
+			if tc.err == "" {
+				require.NoError(t, err)
+				return
+			}
+
+			require.EqualError(t, err, tc.err)
+		})
+	}
+}
