@@ -4,6 +4,10 @@ package adapter
 
 import "os/exec"
 
+// MemoryLimitEnforced reports whether run.mutation_memory stops a mutant's
+// tests on this system.
+const MemoryLimitEnforced = false
+
 func watchMemory(_ *exec.Cmd, _ int64) func() bool {
 	return func() bool { return false }
 }

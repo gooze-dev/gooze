@@ -15,6 +15,10 @@ const procDir = "/proc"
 
 const pgrpField, sessionField, rssField = 2, 3, 21
 
+// MemoryLimitEnforced reports whether run.mutation_memory stops a mutant's
+// tests on this system.
+const MemoryLimitEnforced = true
+
 // totalMemory returns the machine's memory in bytes, or 0 when it can't tell.
 func totalMemory() int64 {
 	var info syscall.Sysinfo_t

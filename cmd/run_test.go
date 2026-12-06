@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"gooze.dev/pkg/gooze/internal/adapter"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -325,10 +328,17 @@ func TestRunCmd_CoverageProfileDefaultsEmpty(t *testing.T) {
 func diffRunCmd(t *testing.T, mockWorkflow *domainmocks.MockWorkflow, args ...string) error {
 	t.Helper()
 
+	return diffRunCmdErr(t, mockWorkflow, &bytes.Buffer{}, args...)
+}
+
+// diffRunCmdErr is diffRunCmd that writes the command's stderr to stderr.
+func diffRunCmdErr(t *testing.T, mockWorkflow *domainmocks.MockWorkflow, stderr io.Writer, args ...string) error {
+	t.Helper()
+
 	cmd := newRootCmd()
 	cmd.AddCommand(newRunCmd())
 	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetErr(stderr)
 
 	originalWorkflow := workflow
 	workflow = mockWorkflow
@@ -1241,4 +1251,23 @@ func TestRunCmd_DiffCoverage(t *testing.T) {
 			require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "./..."))
 		})
 	}
+}
+
+func TestMemoryLimitWarning(t *testing.T) {
+	assert.Empty(t, memoryLimitWarning(1<<30, true), "enforced")
+	assert.Empty(t, memoryLimitWarning(0, false), "not set")
+	assert.Equal(t, "Warning: run.mutation_memory is only enforced on Linux; on this system a mutant's tests can use all the memory until the mutation timeout.\n",
+		memoryLimitWarning(1, false))
+}
+
+func TestRunCmd_WarnsWhenTheMemoryLimitIsNotEnforced(t *testing.T) {
+	t.Setenv("GOOZE_RUN_MUTATION_MEMORY", "1024")
+
+	mockWorkflow := domainmocks.NewMockWorkflow(t)
+	mockWorkflow.On("Test", mock.Anything, mock.Anything).Return(nil)
+
+	var stderr bytes.Buffer
+
+	require.NoError(t, diffRunCmdErr(t, mockWorkflow, &stderr, "run", "./..."))
+	assert.Equal(t, memoryLimitWarning(1024<<20, adapter.MemoryLimitEnforced), stderr.String())
 }
