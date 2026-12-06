@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -695,4 +697,70 @@ func TestLocalSourceFSAdapter_Get_IgnoresNonGoFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	assert.Equal(t, "a.go", sources[0].Origin.ShortPath)
+}
+
+func TestLocalSourceFSAdapter_CopyFile(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "run.sh")
+	require.NoError(t, os.WriteFile(src, []byte("echo hi\n"), 0o600))
+
+	dst := filepath.Join(t.TempDir(), "a", "b", "run.sh")
+	require.NoError(t, NewLocalSourceFSAdapter().copyFile(src, dst, 0o755))
+
+	require.Equal(t, []byte("echo hi\n"), readFileBytes(t, dst))
+
+	info, err := os.Stat(dst)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "the copy gets the mode asked for")
+
+	sibling := filepath.Join(filepath.Dir(dst), "other.txt")
+	require.NoError(t, os.WriteFile(sibling, nil, 0o600), "the directories it makes can be written to")
+}
+
+func TestParseRootPath(t *testing.T) {
+	for in, want := range map[string]struct {
+		path      string
+		recursive bool
+	}{
+		"./...":     {".", true},
+		"./pkg/...": {"./pkg", true},
+		"./pkg":     {"./pkg", false},
+		"...":       {"...", false},
+		"/...":      {"", true},
+		"./x-...":   {"./x-...", false},
+	} {
+		path, recursive := parseRootPath(in)
+		assert.Equal(t, want.path, path, in)
+		assert.Equal(t, want.recursive, recursive, in)
+	}
+}
+
+func TestIsCandidateSourcePath(t *testing.T) {
+	assert.True(t, isCandidateSourcePath("pkg/a.go", nil))
+	assert.False(t, isCandidateSourcePath("pkg/README.md", nil), "not Go")
+	assert.False(t, isCandidateSourcePath("pkg/a.c", nil), "not Go")
+	assert.False(t, isCandidateSourcePath("pkg/a.go", []*regexp.Regexp{regexp.MustCompile(`^pkg/`)}), "ignored")
+}
+
+func TestRelativeToCwd(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	rel, ok := relativeToCwd(filepath.Join(dir, "pkg", "a.go"))
+	assert.True(t, ok)
+	assert.Equal(t, "pkg/a.go", rel)
+
+	_, ok = relativeToCwd(filepath.Join(filepath.Dir(dir), "elsewhere.go"))
+	assert.False(t, ok, "outside the working directory")
+
+	if runtime.GOOS == "windows" {
+		t.Skip("a working directory can't be removed on Windows")
+	}
+
+	gone := filepath.Join(dir, "gone")
+	require.NoError(t, os.Mkdir(gone, 0o750))
+	t.Chdir(gone)
+	require.NoError(t, os.Remove(gone))
+
+	_, ok = relativeToCwd("a.go")
+	assert.False(t, ok, "no working directory to be relative to")
 }

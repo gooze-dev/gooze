@@ -722,7 +722,9 @@ func relativeToCwd(path string) (string, bool) {
 
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", false
+		// Equivalent mutant: Abs fails only when Getwd does, which returned
+		// above.
+		return "", false //gooze:ignore boolean
 	}
 
 	rel, err := filepath.Rel(cwd, abs)
