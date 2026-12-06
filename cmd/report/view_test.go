@@ -93,6 +93,9 @@ func TestReportView_SummaryUsageErrors(t *testing.T) {
 		"slowest, all":         {args: []string{"--slowest", "1", "--all"}, want: "--slowest adds to the per-file summary; --all lists every mutation"},
 		"slowest, sarif":       {args: []string{"--slowest", "1", "--format", "sarif"}, want: "--slowest adds to the text summary; --format sarif writes none"},
 		"slowest, codeclimate": {args: []string{"--slowest", "1", "--format", "codeclimate"}, want: "--slowest adds to the text summary; --format codeclimate writes none"},
+		"stats, all":           {args: []string{"--stats", "--all"}, want: "--stats adds to the per-file summary; --all lists every mutation"},
+		"stats, sarif":         {args: []string{"--stats", "--format", "sarif"}, want: "--stats adds to the text summary; --format sarif writes none"},
+		"stats, codeclimate":   {args: []string{"--stats", "--format", "codeclimate"}, want: "--stats adds to the text summary; --format codeclimate writes none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stubShowPrefix(t, "", nil)
@@ -128,4 +131,12 @@ func TestReportView_Slowest(t *testing.T) {
 	assert.Equal(t, 3, viewArgsFor(t, "--slowest", "3").Slowest)
 	assert.Equal(t, 1, viewArgsFor(t, "--slowest", "1", "--format", "github").Slowest, "the GitHub format holds the text summary")
 	assert.Zero(t, viewArgsFor(t).Slowest)
+}
+
+func TestReportView_Stats(t *testing.T) {
+	stubShowPrefix(t, "", nil)
+
+	assert.True(t, viewArgsFor(t, "--stats").Stats)
+	assert.True(t, viewArgsFor(t, "--stats", "--format", "github").Stats, "the GitHub format holds the text summary")
+	assert.False(t, viewArgsFor(t).Stats)
 }

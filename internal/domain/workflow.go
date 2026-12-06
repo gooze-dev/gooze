@@ -137,6 +137,8 @@ type ViewArgs struct {
 	Top int
 	// Slowest lists the n mutants whose tests took the longest; 0 none.
 	Slowest int
+	// Stats adds statistics per package and function to the text summary.
+	Stats bool
 	// Sections wraps the text summary's long parts in collapsible CI log
 	// sections.
 	Sections bool

@@ -116,6 +116,7 @@ type viewFlags struct {
 	all, byLine, brief bool
 	top                int
 	slowest            int
+	stats              bool
 	writes             []string
 }
 
@@ -127,6 +128,7 @@ func (f *viewFlags) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.byLine, "by-line", false, "list the summary's survivors once per line of a file, with the changes folded")
 	cmd.Flags().BoolVar(&f.brief, "summary", false, "print only the per-file table, the score and the threshold verdict, without the survivors")
 	cmd.Flags().IntVar(&f.top, "top", 0, "list only the N files with the most mutations against the score in the table (0: every file)")
+	cmd.Flags().BoolVar(&f.stats, "stats", false, "add statistics per package (median and lowest function score) and the weakest functions to the summary")
 	cmd.Flags().IntVar(&f.slowest, "slowest", 0, "list the N mutants whose tests took the longest, from the time each report records (0: none)")
 }
 
@@ -155,7 +157,7 @@ func (f *viewFlags) viewArgs(cmd *cobra.Command) (domain.ViewArgs, func() error,
 	}
 
 	view.All, view.ByLine, view.Summary, view.Top, view.Writes, view.Gate = f.all, f.byLine, f.brief, f.top, writes, gate
-	view.Slowest = f.slowest
+	view.Slowest, view.Stats = f.slowest, f.stats
 	view.Sections = os.Getenv("GITLAB_CI") == "true"
 
 	if len(writes) > 0 && view.Output == nil {
@@ -181,6 +183,10 @@ func (f *viewFlags) check(cmd *cobra.Command) (domain.Gate, error) {
 	}
 
 	if err := checkSlowest(f.slowest, f.all, format); err != nil {
+		return "", err
+	}
+
+	if err := checkStats(f.stats, f.all, format); err != nil {
 		return "", err
 	}
 
@@ -218,6 +224,21 @@ func checkSlowest(slowest int, all bool, format domain.ViewFormat) error {
 		return domain.WithExitCode(m.ExitUsage, errors.New("--slowest adds to the per-file summary; --all lists every mutation"))
 	case writesOutput[format] && format != domain.FormatGitHub:
 		return domain.WithExitCode(m.ExitUsage, fmt.Errorf("--slowest adds to the text summary; --format %s writes none", format))
+	default:
+		return nil
+	}
+}
+
+// checkStats rejects --stats where no text summary shows them: --all, and
+// the formats that write something else.
+func checkStats(stats, all bool, format domain.ViewFormat) error {
+	switch {
+	case !stats:
+		return nil
+	case all:
+		return domain.WithExitCode(m.ExitUsage, errors.New("--stats adds to the per-file summary; --all lists every mutation"))
+	case writesOutput[format] && format != domain.FormatGitHub:
+		return domain.WithExitCode(m.ExitUsage, fmt.Errorf("--stats adds to the text summary; --format %s writes none", format))
 	default:
 		return nil
 	}
