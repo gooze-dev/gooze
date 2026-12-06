@@ -188,4 +188,15 @@ func TestNewReadIndex_SkipsCgo(t *testing.T) {
 
 	assert.False(t, ix.removesLastRead(start, start+len(clause), []byte(src), []byte(strings.Replace(src, clause, "", 1))),
 		"an unused import \"C\" builds")
+
+	src = strings.Replace(strings.Replace(src, `import "C"`, `import B "strings"`, 1), "int(C.one())", "len(B.ToUpper(\"a\"))", 1)
+	file, err = parser.ParseFile(fset, "q.go", src, 0)
+	require.NoError(t, err)
+
+	ix = newReadIndex(file, fset, fileImportNames(file))
+	clause = "if b {\n\t\treturn len(B.ToUpper(\"a\"))\n\t}\n\n\t"
+	start = strings.Index(src, clause)
+
+	assert.True(t, ix.removesLastRead(start, start+len(clause), []byte(src), []byte(strings.Replace(src, clause, "", 1))),
+		"an import named B, ahead of C, is counted")
 }
