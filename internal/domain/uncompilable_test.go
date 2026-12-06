@@ -179,3 +179,41 @@ func TestMutagen_NumbersSkipsDuplicateKeys(t *testing.T) {
 	}, changedLines(streamWithTypes(t, "package p\n\nvar ids = map[int]string{0: \"zero\", 2: \"\"}\n", false, mgen.Numbers)),
 		"2 -> 0 would duplicate the key 0")
 }
+
+// bodyImportsSrc uses strings in one function only, and fmt in two.
+const bodyImportsSrc = `package p
+
+import (
+	"fmt"
+	"strings"
+)
+
+func Up(s string) string {
+	return strings.ToUpper(s)
+}
+
+func Show(n int) string {
+	return fmt.Sprint(n)
+}
+
+func Print(n int) {
+	fmt.Println(n)
+}
+`
+
+func TestMutagen_BodyKeepsTheLastUseOfAnImport(t *testing.T) {
+	var functions []string
+
+	for _, mutation := range streamWithTypes(t, bodyImportsSrc, false, mgen.Body) {
+		line := strings.Split(string(mutation.MutatedCode), "\n")[mutation.Line-1]
+		functions = append(functions, strings.Fields(line)[1])
+	}
+
+	assert.ElementsMatch(t, []string{"Show(n", "Show(n", "Print(n"}, functions, "Up holds the only use of strings")
+
+	dot := "package p\n\nimport . \"strings\"\n\nfunc Up(s string) string {\n\treturn ToUpper(s)\n}\n\nfunc Low(s string) string {\n\treturn ToLower(s)\n}\n"
+	assert.Empty(t, streamWithTypes(t, dot, false, mgen.Body), "a dot import's uses can't be told apart")
+
+	alias := "package p\n\nimport str \"strings\"\n\nfunc Up(s string) string {\n\treturn str.ToUpper(s)\n}\n\nfunc Low(s string) string {\n\treturn str.ToLower(s)\n}\n"
+	assert.Len(t, streamWithTypes(t, alias, false, mgen.Body), 4, "an alias is no dot import: both functions keep their two mutants")
+}

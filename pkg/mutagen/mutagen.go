@@ -55,6 +55,8 @@ var (
 	Concurrency = Type{Name: "concurrency", Version: 1}
 	// Call swaps arguments, zeroes an argument and zeroes a call's result.
 	Call = Type{Name: "call", Version: 1}
+	// Body replaces a function's body with a fixed one (extreme mutation).
+	Body = Type{Name: "body", Version: 1}
 )
 
 // Mutagen describes a mutagen for users.
@@ -86,6 +88,7 @@ func All() []Mutagen {
 		{Type: Strings, Doc: `Replaces string literals with "" and "" with "gooze", except import paths, struct tags, literals that are indexed or sliced, and keys or case values that would equal another.`},
 		{Type: Concurrency, Doc: "Removes a lock and its unlock together, makes an atomic add or store a plain one (atomic.AddInt64(&n, 1) -> n += 1), and an unbuffered channel buffered. Most are killed only with --test-flags=-race, or time out."},
 		{Type: Call, Doc: "Changes what crosses a call, one mutant of each kind per call: swaps the first two arguments of the same type (not of Swap, Max, Min, Equal and other symmetric functions), makes the first argument it can its zero value (not a literal, a context, an io.Writer or io.Reader, the last read of a variable, or an argument of a generic function), and makes the result of x = f() the zero value. Needs type information."},
+		{Type: Body, Doc: "Replaces the body of each function with a fixed one: nothing, or a return of zero values (*new(T), or the named results) and of true, 1 or \"gooze\" for bool, number and string results. A function whose every body mutant survives is pseudo-tested."},
 	}
 }
 
