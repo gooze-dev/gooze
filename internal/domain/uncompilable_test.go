@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -234,4 +235,132 @@ func TestMutagen_BodyCountsOnlyImports(t *testing.T) {
 	src := "package p\n\nimport \"strings\"\n\nfunc Global() int {\n\treturn client.Do()\n}\n\nfunc Up(s string) string {\n\treturn strings.ToUpper(s)\n}\n"
 
 	assert.Len(t, streamWithTypes(t, src, false, mgen.Body), 2, "client is declared in another file, not imported; Up holds strings' one use")
+}
+
+// branchUnusedSrc has clauses and blocks that hold the only read of a
+// variable declared outside them, or the only use of an import.
+const branchUnusedSrc = `package p
+
+import "strings"
+
+func Kind(n int, s string) string {
+	x := s + "!"
+	switch n {
+	case 1:
+		return x
+	case 2:
+		return "two"
+	}
+
+	return ""
+}
+
+func Up(ok bool, s string) string {
+	if ok {
+		return strings.ToUpper(s)
+	}
+
+	return s
+}
+
+func Both(n int, s string) string {
+	y := s + "?"
+	switch n {
+	case 1:
+		return y
+	}
+
+	return y
+}
+`
+
+func TestMutagen_BranchKeepsTheLastReadOfAVariable(t *testing.T) {
+	var removedTwo, removedY bool
+
+	for _, mutation := range streamWithTypes(t, branchUnusedSrc, false, mgen.Branch) {
+		code := string(mutation.MutatedCode)
+
+		assert.Contains(t, code, "return x", "case 1 holds x's only read")
+		assert.Contains(t, code, "strings.ToUpper(s)", "the if block holds strings' only use")
+
+		removedTwo = removedTwo || !strings.Contains(code, `return "two"`)
+		removedY = removedY || strings.Count(code, "return y") == 1
+	}
+
+	assert.True(t, removedTwo, "case 2 can go")
+	assert.True(t, removedY, "y is read after the switch too")
+}
+
+func TestMutagen_BranchDropsOnlyMutantsThatCantBuild(t *testing.T) {
+	src := `package p
+
+import "strings"
+
+type key struct{ Key, Value any }
+
+func Build(b *strings.Builder, ok bool) {
+	if ok {
+		b.WriteString(strings.Repeat("a", 2))
+	}
+}
+
+func Pair(x key, filter func(string) bool) int {
+	if x, ok := x.Key.(string); ok && !filter(x) {
+		return 1
+	}
+	if x, ok := x.Value.(string); ok && !filter(x) {
+		return 2
+	}
+
+	return 0
+}
+
+func Len(s string) bool {
+	r := len(s)
+	if r > 0 {
+		return true
+	}
+
+	return false
+}
+
+func Each(xs []int) {
+	keep := func(i int, on bool) {
+		if on {
+			xs[i] = 0
+		}
+	}
+	keep(0, true)
+}
+
+func Scan(lines []string) int {
+	n := 0
+next:
+	for _, line := range lines {
+		if len(line) == 0 {
+			continue next
+		}
+		n += len(line)
+	}
+
+	return n
+}
+`
+	var codes []string
+	for _, mutation := range streamWithTypes(t, src, false, mgen.Branch) {
+		codes = append(codes, string(mutation.MutatedCode))
+	}
+
+	removed := func(text string) bool {
+		return slices.ContainsFunc(codes, func(code string) bool { return !strings.Contains(code, text) })
+	}
+
+	assert.True(t, removed(`strings.Repeat("a", 2)`), "the signature uses strings too")
+	assert.True(t, removed("return 1\n"), "the x the clause reads is declared in its own if")
+	assert.True(t, removed("xs[i] = 0"), "a closure's parameter may go unused")
+
+	for _, code := range codes {
+		assert.Contains(t, code, "r > 0", "r's only read: true and false hold an r, not the name r")
+		assert.Contains(t, code, "continue next", "the label's only use")
+	}
 }
