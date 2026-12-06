@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -215,6 +216,10 @@ func runScanArgs(args []string) (domain.EstimateArgs, []string, error) {
 
 	testFlags, err := domain.ParseTestFlags(viper.GetStringSlice(config.KeyRunTestFlags))
 	if err != nil {
+		return estimateArgs, nil, usageError(err)
+	}
+
+	if err := domain.CheckGoFlags(os.Getenv("GOFLAGS")); err != nil {
 		return estimateArgs, nil, usageError(err)
 	}
 
