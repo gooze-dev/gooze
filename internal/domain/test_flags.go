@@ -8,12 +8,22 @@ import (
 
 // goozeTestFlags are the go test flags gooze sets itself (-count, -vet,
 // -overlay) or can't run with: -json changes the output gooze reads, and -c
-// and -o build a test binary instead of running the tests.
-// The coverage flags make go test instrument the files on disk and ignore
-// -overlay, so every mutant would survive; a mutant's coverage is never read.
+// and -o build a test binary instead of running the tests. The coverage flags
+// count too.
 var goozeTestFlags = map[string]bool{
 	"json": true, "count": true, "vet": true, "overlay": true, "c": true, "o": true,
-	"cover": true, "coverpkg": true, "coverprofile": true, "covermode": true,
+}
+
+// coverageFlags make go test instrument the files on disk and ignore
+// -overlay, so every mutant would survive; a mutant's coverage is never read.
+var coverageFlags = map[string]bool{"cover": true, "coverpkg": true, "coverprofile": true, "covermode": true}
+
+// flagName returns the name and value of a go test flag; go test takes -test.x
+// for -x too.
+func flagName(flag string) (name, value string) {
+	name, value, _ = strings.Cut(strings.TrimLeft(flag, "-"), "=")
+
+	return strings.TrimPrefix(name, "test."), value
 }
 
 // ParseTestFlags returns the go test flags of run.test_flags: entries split at
@@ -28,11 +38,7 @@ func ParseTestFlags(entries []string) ([]string, error) {
 				return nil, notAFlag(flag)
 			}
 
-			// go test takes -test.x for -x too.
-			name, _, _ := strings.Cut(strings.TrimLeft(flag, "-"), "=")
-			name = strings.TrimPrefix(name, "test.")
-
-			if goozeTestFlags[name] {
+			if name, _ := flagName(flag); goozeTestFlags[name] || coverageFlags[name] {
 				return nil, fmt.Errorf("run.test_flags: gooze sets -%s itself or can't run with it", name)
 			}
 
@@ -99,18 +105,12 @@ func (w *workflow) setBuildTags(args EstimateArgs) {
 	}
 }
 
-// coverageFlags make go test instrument the files on disk and ignore
-// -overlay.
-var coverageFlags = map[string]bool{"cover": true, "coverpkg": true, "coverprofile": true, "covermode": true}
-
 // CheckGoFlags reports a coverage flag in goflags, the GOFLAGS of the
 // environment, which every go test of the run would get: with it the tests
 // never see a mutant.
 func CheckGoFlags(goflags string) error {
 	for _, flag := range strings.Fields(goflags) {
-		// go test takes -test.x for -x too.
-		name, value, _ := strings.Cut(strings.TrimLeft(flag, "-"), "=")
-		name = strings.TrimPrefix(name, "test.")
+		name, value := flagName(flag)
 
 		// Equivalent mutant: no coverage flag sorts before cover.
 		if off, err := strconv.ParseBool(value); name == "cover" && err == nil && !off { //gooze:ignore comparison
