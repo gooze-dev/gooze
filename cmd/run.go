@@ -99,7 +99,7 @@ func newRunCmd() *cobra.Command {
 			testArgs := runTestArgs(estimateArgs, shardIndex, totalShards, minimums)
 			testArgs.TestFlags = testFlags
 
-			return workflow.Test(cmd.Context(), testArgs)
+			return startTest(cmd, testArgs)
 		},
 	}
 
@@ -286,4 +286,23 @@ func parseShardFlag(shard string) (int, int, error) {
 	}
 
 	return index, total, nil
+}
+
+// startTest runs the mutation tests of testArgs, after warning about a memory
+// limit this system can't enforce.
+func startTest(cmd *cobra.Command, testArgs domain.TestArgs) error {
+	_, _ = fmt.Fprint(cmd.ErrOrStderr(), memoryLimitWarning(testArgs.MutationMemory, adapter.MemoryLimitEnforced))
+
+	return workflow.Test(cmd.Context(), testArgs)
+}
+
+// memoryLimitWarning warns, once per run, that run.mutation_memory is set on a
+// system that can't enforce it; "" otherwise.
+func memoryLimitWarning(memory int64, enforced bool) string {
+	// Equivalent mutant: run.mutation_memory is never negative.
+	if memory == 0 || enforced { //gooze:ignore comparison
+		return ""
+	}
+
+	return "Warning: run.mutation_memory is only enforced on Linux; on this system a mutant's tests can use all the memory until the mutation timeout.\n"
 }
