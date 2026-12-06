@@ -33,6 +33,10 @@ func TestParseTestFlags(t *testing.T) {
 		"gooze's own -overlay":  {entries: []string{"--overlay=o.json"}, err: "run.test_flags: gooze sets -overlay itself or can't run with it"},
 		"gooze's own -vet":      {entries: []string{"-vet=all"}, err: "run.test_flags: gooze sets -vet itself or can't run with it"},
 		"no test binary output": {entries: []string{"-c"}, err: "run.test_flags: gooze sets -c itself or can't run with it"},
+		"coverage":              {entries: []string{"-cover"}, err: "run.test_flags: gooze sets -cover itself or can't run with it"},
+		"coverage of packages":  {entries: []string{"-coverpkg=./..."}, err: "run.test_flags: gooze sets -coverpkg itself or can't run with it"},
+		"coverage profile":      {entries: []string{"-coverprofile=c.out"}, err: "run.test_flags: gooze sets -coverprofile itself or can't run with it"},
+		"coverage mode":         {entries: []string{"-covermode=atomic"}, err: "run.test_flags: gooze sets -covermode itself or can't run with it"},
 		"no output file":        {entries: []string{"-o=x.test"}, err: "run.test_flags: gooze sets -o itself or can't run with it"},
 	}
 
