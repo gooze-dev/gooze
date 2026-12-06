@@ -1,9 +1,12 @@
-package cmd
+package cli
 
 import (
 	"os"
 	"strings"
 	"testing"
+
+	"gooze.dev/pkg/gooze/internal/adapter"
+	"gooze.dev/pkg/gooze/internal/adapter/gocache/cacheprog"
 )
 
 // TestMain clears every GOOZE_* variable before the tests run: viper reads
@@ -20,6 +23,10 @@ func TestMain(m *testing.M) {
 	// GOFLAGS, also from go env -w, reaches every run's checks.
 	_ = os.Setenv("GOENV", "off")
 	_ = os.Setenv("GOFLAGS", "")
+
+	// main wires the commands; the tests replace the services each one
+	// needs, and keep the system facts.
+	setup(rootCmd, Deps{GoFlags: adapter.GoFlags, MemoryLimitEnforced: adapter.MemoryLimitEnforced, ServeCacheProg: cacheprog.Serve})
 
 	os.Exit(m.Run())
 }

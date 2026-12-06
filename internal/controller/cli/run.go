@@ -1,18 +1,17 @@
-package cmd
+package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"gooze.dev/pkg/gooze/internal/adapter"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
-	"gooze.dev/pkg/gooze/cmd/report"
+	"gooze.dev/pkg/gooze/internal/controller/cli/report"
 	"gooze.dev/pkg/gooze/internal/domain"
 	m "gooze.dev/pkg/gooze/internal/model"
 	"gooze.dev/pkg/gooze/pkg/config"
@@ -92,7 +91,7 @@ func newRunCmd() *cobra.Command {
 			}
 
 			// Only the mutants' tests ignore the overlay under coverage.
-			if err := domain.CheckGoFlags(adapter.GoFlags(cmd.Context())); err != nil {
+			if err := domain.CheckGoFlags(goFlags(cmd.Context())); err != nil {
 				return usageError(err)
 			}
 
@@ -297,8 +296,11 @@ func startTest(cmd *cobra.Command, testArgs domain.TestArgs) error {
 }
 
 // memoryLimitEnforced reports whether this system enforces
-// run.mutation_memory; tests set it.
-var memoryLimitEnforced = adapter.MemoryLimitEnforced
+// run.mutation_memory (see Deps); tests set it.
+var memoryLimitEnforced bool
+
+// goFlags returns the flags the go command reads from GOFLAGS (see Deps).
+var goFlags = func(context.Context) string { return "" }
 
 // memoryLimitWarning warns, once per run, that run.mutation_memory is set on a
 // system that can't enforce it; "" otherwise.
