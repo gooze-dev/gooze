@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gooze.dev/pkg/gooze/internal/domain"
@@ -404,5 +405,27 @@ func TestRenderReportSummary_Scope(t *testing.T) {
 
 	if strings.Contains(output, "\nChanged lines since main\n") {
 		t.Fatalf("in a CI log the section title names the scope, without a heading line\noutput:\n%q", output)
+	}
+}
+
+func TestRenderReportSummary_Slowest(t *testing.T) {
+	summary := sampleReportSummary()
+	summary.Slowest = []domain.SlowMutant{
+		{Path: "calc.go", Line: 12, Mutagen: "arithmetic", Duration: 2500 * time.Millisecond},
+		{Path: "calc.go", Line: 3, Mutagen: "comparison", Duration: 40 * time.Millisecond},
+	}
+
+	want := "\nSlowest mutants (2):\ncalc.go:12 (arithmetic): 2.5s\ncalc.go:3 (comparison): 0.04s\n\nMutation score: "
+	if output := renderReportSummary(summary); !strings.Contains(output, want) {
+		t.Fatalf("output missing %q\noutput:\n%s", want, output)
+	}
+
+	summary.Slowest = summary.Slowest[:1]
+	if output := renderReportSummary(summary); !strings.Contains(output, "Slowest mutants (1):\ncalc.go:12") {
+		t.Fatalf("one slowest mutant\noutput:\n%s", output)
+	}
+
+	if output := renderReportSummary(sampleReportSummary()); strings.Contains(output, "Slowest") {
+		t.Fatalf("no slowest mutants asked for, no section\noutput:\n%s", output)
 	}
 }

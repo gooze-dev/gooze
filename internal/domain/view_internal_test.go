@@ -1,7 +1,13 @@
 package domain
 
 import (
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	pkg "gooze.dev/pkg/gooze/pkg"
+	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
 
 	"github.com/stretchr/testify/assert"
 	m "gooze.dev/pkg/gooze/internal/model"
@@ -86,4 +92,49 @@ func TestShapeSummary_TopOfEveryFileOrMoreKeepsThePathOrder(t *testing.T) {
 		assert.Equal(t, []string{"a.go", "b.go"}, paths(summary.Files), "top %d", top)
 		assert.Zero(t, summary.HiddenFiles, "top %d", top)
 	}
+}
+
+func TestSummarizeView_CollectsTheTestTime(t *testing.T) {
+	source := rpt.Source{Origin: &rpt.File{ShortPath: "a.go", FullPath: "/p/a.go", Hash: "a"}}
+	reports, err := pkg.FromSlice([]m.Report{
+		{Source: source, Line: 3, Result: m.Result{mgen.Arithmetic: {{MutationID: "1", Status: rpt.Killed, Duration: 2 * time.Second}}}},
+		{Source: source, Line: 7, Result: m.Result{mgen.Comparison: {{MutationID: "2", Status: rpt.Survived, Duration: time.Second}}}},
+		{Source: source, Line: 9, Result: m.Result{mgen.Comparison: {{MutationID: "3", Status: rpt.NotCovered}}}},
+		{Source: source, Line: 11, Result: m.Result{mgen.Comparison: {{MutationID: "4", Status: rpt.Killed, Duration: 1}}}},
+	})
+	require.NoError(t, err)
+
+	summary, err := summarizeView(reports, nil)
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []SlowMutant{
+		{Path: "a.go", Line: 3, Mutagen: "arithmetic", Duration: 2 * time.Second},
+		{Path: "a.go", Line: 7, Mutagen: "comparison", Duration: time.Second},
+		{Path: "a.go", Line: 11, Mutagen: "comparison", Duration: 1},
+	}, summary.Slowest, "a mutant no test ran has no time")
+}
+
+func TestShapeSummary_Slowest(t *testing.T) {
+	all := []SlowMutant{
+		{Path: "b.go", Line: 1, Duration: time.Second},
+		{Path: "a.go", Line: 9, Duration: 3 * time.Second},
+		{Path: "a.go", Line: 2, Duration: time.Second},
+		{Path: "c.go", Line: 4, Duration: 2 * time.Second},
+	}
+
+	summary := ReportSummary{Slowest: slices.Clone(all)}
+	shapeSummary(&summary, ViewArgs{Slowest: 3})
+	assert.Equal(t, []SlowMutant{all[1], all[3], all[2]}, summary.Slowest, "slowest first, ties by place")
+
+	summary = ReportSummary{Slowest: slices.Clone(all)}
+	shapeSummary(&summary, ViewArgs{})
+	assert.Nil(t, summary.Slowest, "not asked for")
+
+	summary = ReportSummary{Slowest: slices.Clone(all)}
+	shapeSummary(&summary, ViewArgs{Slowest: 1})
+	assert.Equal(t, []SlowMutant{all[1]}, summary.Slowest)
+
+	summary = ReportSummary{Slowest: slices.Clone(all)}
+	shapeSummary(&summary, ViewArgs{Slowest: 9})
+	assert.Len(t, summary.Slowest, 4)
 }

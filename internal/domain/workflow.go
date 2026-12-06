@@ -126,6 +126,8 @@ type ViewArgs struct {
 	// Top limits the text summary's table to the files with the most
 	// mutations against the score; 0 lists every file.
 	Top int
+	// Slowest lists the n mutants whose tests took the longest; 0 none.
+	Slowest int
 	// Sections wraps the text summary's long parts in collapsible CI log
 	// sections.
 	Sections bool

@@ -104,7 +104,7 @@ func TestReadFile_DecodesFields(t *testing.T) {
 	require.NotNil(t, r.Diff)
 	assert.Equal(t, "--- original\n+++ mutated\n@@ -1 +1 @@\n-a + b\n+a - b\n", string(*r.Diff))
 	assert.Equal(t, []Result{
-		{Name: "arithmetic", Version: 1, Mutations: []MutationResult{{MutationID: "m1", Status: Killed}, {MutationID: "m2", Status: Survived}}},
+		{Name: "arithmetic", Version: 1, Mutations: []MutationResult{{MutationID: "m1", Status: Killed, DurationMS: 1500}, {MutationID: "m2", Status: Survived}}},
 		{Name: "boolean", Version: 1, Mutations: []MutationResult{{MutationID: "m3", Status: Error}}},
 	}, r.Result)
 }
