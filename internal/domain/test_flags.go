@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -100,8 +101,13 @@ var coverageFlags = map[string]bool{"cover": true, "coverpkg": true, "coverprofi
 func CheckGoFlags(goflags string) error {
 	for _, flag := range strings.Fields(goflags) {
 		// go test takes -test.x for -x too.
-		name, _, _ := strings.Cut(strings.TrimLeft(flag, "-"), "=")
+		name, value, _ := strings.Cut(strings.TrimLeft(flag, "-"), "=")
 		name = strings.TrimPrefix(name, "test.")
+
+		// Equivalent mutant: no coverage flag sorts before cover.
+		if off, err := strconv.ParseBool(value); name == "cover" && err == nil && !off { //gooze:ignore comparison
+			continue
+		}
 
 		if coverageFlags[name] {
 			return fmt.Errorf("GOFLAGS: -%s makes go test ignore gooze's overlay, so no mutant would be tested; unset it for gooze", name)
