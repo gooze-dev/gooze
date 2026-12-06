@@ -40,6 +40,8 @@ type fileExprs struct {
 	// zeros are the zero values, as code, of the results of return
 	// statements (see zeroOf).
 	zeros map[domain.Span]string
+	// calls are the mutants of each call the call mutagen may make.
+	calls map[domain.Span]domain.CallFact
 }
 
 // NewExprTypes returns an ExprTypes with nothing checked yet.
@@ -116,6 +118,11 @@ func (e *ExprTypes) UnorderedExprs(ctx context.Context, file string) map[domain.
 	return e.file(ctx, file).unordered
 }
 
+// CallFacts implements domain.ExprTypes.
+func (e *ExprTypes) CallFacts(ctx context.Context, file string) map[domain.Span]domain.CallFact {
+	return e.file(ctx, file).calls
+}
+
 // ReturnZeros implements domain.ExprTypes.
 func (e *ExprTypes) ReturnZeros(ctx context.Context, file string) map[domain.Span]string {
 	return e.file(ctx, file).zeros
@@ -152,7 +159,7 @@ func (e *ExprTypes) check(ctx context.Context, dir string) map[string]fileExprs 
 
 	e.loadExports(ctx, dir)
 
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}, Instances: map[*ast.Ident]types.Instance{}}
 	conf := types.Config{Importer: e.importer, Error: func(error) {}}
 	// Errors leave the expressions they touch untyped.
 	_, _ = conf.Check(dir, e.fset, files, info)
@@ -176,6 +183,7 @@ func (e *ExprTypes) check(ctx context.Context, dir string) map[string]fileExprs 
 	}
 
 	addReturnZeros(e.fset, files, info, exprs)
+	addCallFacts(e.fset, files, info, exprs)
 
 	return exprs
 }
@@ -187,7 +195,7 @@ func fileOf(exprs map[string]fileExprs, file string) fileExprs {
 		f = fileExprs{
 			strings: map[domain.Span]bool{}, indexed: map[domain.Span]bool{},
 			integers: map[domain.Span]bool{}, unordered: map[domain.Span]bool{},
-			zeros: map[domain.Span]string{},
+			zeros: map[domain.Span]string{}, calls: map[domain.Span]domain.CallFact{},
 		}
 		exprs[file] = f
 	}
