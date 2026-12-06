@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"gooze.dev/pkg/gooze/internal/adapter"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -1256,18 +1254,34 @@ func TestRunCmd_DiffCoverage(t *testing.T) {
 func TestMemoryLimitWarning(t *testing.T) {
 	assert.Empty(t, memoryLimitWarning(1<<30, true), "enforced")
 	assert.Empty(t, memoryLimitWarning(0, false), "not set")
-	assert.Equal(t, "Warning: run.mutation_memory is only enforced on Linux; on this system a mutant's tests can use all the memory until the mutation timeout.\n",
+	assert.Equal(t, "Warning: run.mutation_memory is only enforced on Linux; on this system a mutant's tests can use all the memory until the mutation timeout. Set it to 0 to silence this.\n",
 		memoryLimitWarning(1, false))
 }
 
-func TestRunCmd_WarnsWhenTheMemoryLimitIsNotEnforced(t *testing.T) {
-	t.Setenv("GOOZE_RUN_MUTATION_MEMORY", "1024")
+func TestRunCmd_MemoryLimitWarning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		memory   string
+		enforced bool
+		warns    bool
+	}{
+		"not enforced": {memory: "1024", warns: true},
+		"not set":      {memory: "0"},
+		"enforced":     {memory: "1024", enforced: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("GOOZE_RUN_MUTATION_MEMORY", tc.memory)
 
-	mockWorkflow := domainmocks.NewMockWorkflow(t)
-	mockWorkflow.On("Test", mock.Anything, mock.Anything).Return(nil)
+			enforced := memoryLimitEnforced
+			memoryLimitEnforced = tc.enforced
+			t.Cleanup(func() { memoryLimitEnforced = enforced })
 
-	var stderr bytes.Buffer
+			mockWorkflow := domainmocks.NewMockWorkflow(t)
+			mockWorkflow.On("Test", mock.Anything, mock.Anything).Return(nil)
 
-	require.NoError(t, diffRunCmdErr(t, mockWorkflow, &stderr, "run", "./..."))
-	assert.Equal(t, memoryLimitWarning(1024<<20, adapter.MemoryLimitEnforced), stderr.String())
+			var stderr bytes.Buffer
+
+			require.NoError(t, diffRunCmdErr(t, mockWorkflow, &stderr, "run", "./..."))
+			assert.Equal(t, tc.warns, strings.Contains(stderr.String(), "run.mutation_memory is only enforced on Linux"), stderr.String())
+		})
+	}
 }
