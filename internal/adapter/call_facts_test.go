@@ -15,6 +15,7 @@ const callsSrc = `package p
 
 import (
 	"context"
+	"io"
 	"strconv"
 	"time"
 )
@@ -38,6 +39,7 @@ func Use(ctx context.Context, r repo, a, b string, id int, xs []int, pt point, c
 	first(xs, n)
 	pair(two())
 	_ = r.Count(ctx, n)
+	_ = mk("boom")
 	tag(a, n, id)
 	sum(1, 1)
 	both(n, a)
@@ -53,6 +55,15 @@ func Use(ctx context.Context, r repo, a, b string, id int, xs []int, pt point, c
 	wrap(errBad)
 	hook(myCtx, cancel)
 	delay(wait)
+	var small int8
+	small = scale(small, 2)
+	_ = maxOf(id, n)
+	report(w, a)
+	equalish(a, b)
+	_ = sumSlices([]int{1}, []int{2})
+	consume(rd, a)
+	tag(a)
+	fv(a, b)
 
 	return n
 }
@@ -66,6 +77,8 @@ func two() (int, int) { return 1, 2 }
 func pair(a, b int) int { return a + b }
 
 func tag(label string, ns ...int) {}
+
+func mk(s string) string { return s }
 
 func both(x, y any) {}
 
@@ -88,6 +101,24 @@ var myCtx Context
 var wait = time.Second
 
 func delay(d time.Duration) {}
+
+func scale[T any](a T, b int8) T { return a }
+
+func maxOf[T int | float64](a, b T) T { return a }
+
+func report(w io.Writer, msg string) {}
+
+var w io.Writer
+
+func equalish(a, b string) {}
+
+func sumSlices(a, b []int) int { return len(a) + len(b) }
+
+func consume(r io.Reader, name string) {}
+
+var rd io.Reader
+
+var fv = func(x, y string) {}
 
 func wrap(err error) {}
 `
@@ -121,6 +152,7 @@ func TestExprTypes_CallFacts(t *testing.T) {
 	assert.Equal(t, "0", facts[at("r.Count(ctx, id+1)")].Result, "= keeps n's type")
 
 	assert.Equal(t, "a", text(facts[at(`r.Move(a, "fixed")`)].Zero))
+	assert.Empty(t, facts[at(`mk("boom")`)].ZeroCode, "a string literal: strings")
 	assert.Empty(t, facts[at("sum(1, 2)")].ZeroCode, "literals: numbers")
 	assert.True(t, facts[at("sum(1, 2)")].HasSwap, "variadic arguments of one type")
 	assert.NotContains(t, facts, at("sum(xs...)"), "a spread slice")
@@ -145,10 +177,42 @@ func TestExprTypes_CallFacts(t *testing.T) {
 	assert.Equal(t, "nil", facts[at("wrap(errBad)")].ZeroCode, "an error, a type without a package")
 	assert.Equal(t, "myCtx", text(facts[at("hook(myCtx, cancel)")].Zero), "a Context of another package is no context.Context")
 	assert.Equal(t, "0", facts[at("delay(wait)")].ZeroCode, "a time.Duration is no context.Context")
+	assert.False(t, facts[at("scale(small, 2)")].HasSwap, "a T and an int8: swapped, 2 would make T int")
+	assert.True(t, facts[at("maxOf(id, n)")].HasSwap, "two T")
+	assert.Equal(t, "a", text(facts[at("report(w, a)")].Zero), "a nil writer only panics: the message is made zero")
+	assert.True(t, facts[at("equalish(a, b)")].HasSwap)
+	assert.True(t, facts[at("sumSlices([]int{1}, []int{2})")].HasSwap, "composite literals that differ")
+	assert.Equal(t, "a", text(facts[at("consume(rd, a)")].Zero), "a nil reader only panics")
+	assert.Equal(t, `""`, facts[at("tag(a)")].ZeroCode, "a variadic call without variadic arguments")
+	assert.True(t, facts[at("fv(a, b)")].HasSwap, "a call of a function variable")
 	assert.NotContains(t, facts, at("double(only)"), "only's only read")
 	assert.NotContains(t, facts, at("makePoint()"), "a struct result")
 
 	hooked := facts[at("hook(Context(nil), cancel)")]
 	assert.Equal(t, "cancel", text(hooked.Zero), "a CancelFunc is no context; Context(nil) is zero already")
 	assert.Empty(t, facts[at("first[int](xs, n)")].ZeroCode, "an explicit instance of a generic function")
+}
+
+func TestExprTypes_CallFactsOfACallWithTooManyArguments(t *testing.T) {
+	src := "package p\n\nfunc two(a, b int) {}\n\nfunc tag(s, t string, ns ...int) {}\n\nfunc F(x int, a string) {\n\ttwo(1, 1, x)\n\ttwo(x)\n\ttag(a)\n}\n"
+
+	var facts map[domain.Span]domain.CallFact
+
+	assert.NotPanics(t, func() {
+		facts = newTestExprTypes(t).CallFacts(context.Background(), filepath.Join(writeModule(t, map[string]string{"p.go": src}), "p.go"))
+	})
+
+	start := strings.Index(src, "two(x)")
+	assert.NotContains(t, facts, domain.Span{Start: start, End: start + len("two(x)")}, "too few arguments")
+
+	start = strings.Index(src, "tag(a)")
+	assert.NotContains(t, facts, domain.Span{Start: start, End: start + len("tag(a)")}, "too few for a variadic function")
+}
+
+func TestSymmetric(t *testing.T) {
+	for _, name := range []string{"Swap", "Max", "Min", "Equal", "EqualFold", "DeepEqual", "Hypot"} {
+		assert.True(t, symmetric[name], name)
+	}
+
+	assert.False(t, symmetric["Move"])
 }

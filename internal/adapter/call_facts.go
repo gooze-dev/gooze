@@ -2,9 +2,11 @@ package adapter
 
 import (
 	"go/ast"
+	"go/printer"
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 
 	"gooze.dev/pkg/gooze/internal/domain"
 )
@@ -61,12 +63,14 @@ func (z returnZeros) addCall(call *ast.CallExpr) {
 	sig := z.callSignature(call)
 	// A spread variadic argument, f(xs...), is passed as is, and a call's
 	// several results, f(g()), as several arguments.
-	if sig == nil || call.Ellipsis.IsValid() || z.passesResults(call) {
+	if sig == nil || call.Ellipsis.IsValid() || z.passesResults(call) || !fits(sig, len(call.Args)) {
 		return
 	}
 
 	fact := domain.CallFact{}
-	fact.Swap, fact.HasSwap = z.swap(call, sig)
+	if !symmetric[calleeName(call)] {
+		fact.Swap, fact.HasSwap = z.swap(call, sig, z.genericSignature(call))
+	}
 
 	// A zero value may leave a generic function's type arguments to infer.
 	if !z.generic(call) {
@@ -81,18 +85,24 @@ func (z returnZeros) addCall(call *ast.CallExpr) {
 }
 
 // swap returns the first two arguments of call that can trade places: their
-// types and their parameters' types are identical, and they differ.
-func (z returnZeros) swap(call *ast.CallExpr, sig *types.Signature) ([2]domain.Span, bool) {
+// types and their parameters' types are identical, in generic, the
+// uninstantiated signature of a generic function too, so the swap infers the
+// same type arguments, and their code differs.
+func (z returnZeros) swap(call *ast.CallExpr, sig, generic *types.Signature) ([2]domain.Span, bool) {
+	sameParams := func(i, j int) bool {
+		return types.Identical(paramType(sig, i), paramType(sig, j)) && (generic == nil || types.Identical(paramType(generic, i), paramType(generic, j)))
+	}
+
 	for i, a := range call.Args {
-		// Equivalent mutant: an argument and itself have the same text, so
+		// Equivalent mutant: an argument and itself have the same code, so
 		// starting at i, or before it, finds the same first pair.
 		for j := i + 1; j < len(call.Args); j++ { //gooze:ignore arithmetic,numbers,comparison
 			b := call.Args[j]
-			if !types.Identical(paramType(sig, i), paramType(sig, j)) || !types.Identical(z.info.TypeOf(a), z.info.TypeOf(b)) {
+			if !sameParams(i, j) || !types.Identical(z.info.TypeOf(a), z.info.TypeOf(b)) {
 				continue
 			}
 
-			if types.ExprString(a) != types.ExprString(b) {
+			if z.code(a) != z.code(b) {
 				return [2]domain.Span{z.span(a), z.span(b)}, true
 			}
 		}
@@ -101,9 +111,18 @@ func (z returnZeros) swap(call *ast.CallExpr, sig *types.Signature) ([2]domain.S
 	return [2]domain.Span{}, false
 }
 
+// code returns expr as gofmt prints it.
+func (z returnZeros) code(expr ast.Expr) string {
+	var out strings.Builder
+
+	_ = printer.Fprint(&out, z.fset, expr)
+
+	return out.String()
+}
+
 // zeroArg returns the first argument of call that can be its parameter's
-// zero value: one that isn't zero already, a context, a numeric or bool
-// literal (numbers and boolean change those), or the last read of a
+// zero value: one that isn't zero already, passed on (see passedOn), a
+// literal (numbers, boolean and strings change those), or the last read of a
 // variable or import.
 func (z returnZeros) zeroArg(call *ast.CallExpr, sig *types.Signature) (domain.Span, string) {
 	for i, arg := range call.Args {
@@ -111,7 +130,7 @@ func (z returnZeros) zeroArg(call *ast.CallExpr, sig *types.Signature) (domain.S
 
 		zero := zeroOf(param)
 		// Equivalent mutant: no zero sorts before "", so == is <=.
-		if zero == "" || isContext(param) || z.zeroAlready(arg) || z.otherMutagens(arg, nil) || z.holdsLastRead(arg) { //gooze:ignore comparison
+		if zero == "" || passedOn(param) || z.zeroAlready(arg) || z.otherMutagens(arg, nil) || isLiteral(arg) || z.holdsLastRead(arg) { //gooze:ignore comparison
 			continue
 		}
 
@@ -170,12 +189,81 @@ func (z returnZeros) span(expr ast.Node) domain.Span {
 	return domain.Span{Start: z.fset.Position(expr.Pos()).Offset, End: z.fset.Position(expr.End()).Offset}
 }
 
-// isContext reports whether t is context.Context, which a call passes on
-// rather than computes.
-func isContext(t types.Type) bool {
+// passedOn reports whether t is a type a call passes on rather than
+// computes: a context.Context, whose zero is no context, or an io.Writer or
+// io.Reader, whose nil only panics, as any test reaching it notices.
+func passedOn(t types.Type) bool {
 	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return false
+	}
 
-	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path()+"."+named.Obj().Name() == "context.Context"
+	return passedOnTypes[named.Obj().Pkg().Path()+"."+named.Obj().Name()]
+}
+
+// passedOnTypes are the types of passedOn.
+var passedOnTypes = map[string]bool{"context.Context": true, "io.Writer": true, "io.Reader": true}
+
+// isLiteral reports whether expr is a basic literal, as "text" or 'r'.
+func isLiteral(expr ast.Expr) bool {
+	_, ok := expr.(*ast.BasicLit)
+
+	return ok
+}
+
+// fits reports whether a call with n arguments fits sig: a call that doesn't
+// fails to type-check, and has no mutants.
+func fits(sig *types.Signature, n int) bool {
+	if sig.Variadic() {
+		return n >= sig.Params().Len()-1
+	}
+
+	return n == sig.Params().Len()
+}
+
+// symmetric are the functions whose arguments swapped give the same result:
+// a swap of them is an equivalent mutant.
+var symmetric = map[string]bool{"Swap": true, "Max": true, "Min": true, "Equal": true, "EqualFold": true, "DeepEqual": true, "Hypot": true}
+
+// calleeName returns the name of the function call calls, f or x.f, or "".
+func calleeName(call *ast.CallExpr) string {
+	switch fn := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		return fn.Name
+	case *ast.SelectorExpr:
+		return fn.Sel.Name
+	default:
+		return ""
+	}
+}
+
+// genericSignature returns the uninstantiated signature of the generic
+// function call calls, or nil for any other call.
+func (z returnZeros) genericSignature(call *ast.CallExpr) *types.Signature {
+	var id *ast.Ident
+
+	switch fn := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		id = fn
+	case *ast.SelectorExpr:
+		id = fn.Sel
+	case *ast.IndexExpr:
+		id, _ = ast.Unparen(fn.X).(*ast.Ident)
+	case *ast.IndexListExpr:
+		id, _ = ast.Unparen(fn.X).(*ast.Ident)
+	}
+
+	if id == nil {
+		return nil
+	}
+
+	fn, ok := z.info.Uses[id].(*types.Func)
+	// Equivalent mutant: a count is never negative, so == 0 is <= 0.
+	if !ok || fn.Origin().Signature().TypeParams().Len() == 0 { //gooze:ignore comparison
+		return nil
+	}
+
+	return fn.Origin().Signature()
 }
 
 // passesResults reports whether an argument of call is a call with several
