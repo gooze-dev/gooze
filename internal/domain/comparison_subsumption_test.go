@@ -26,10 +26,10 @@ func TestMutagen_ComparisonSubsumesOnlyIntegersAndStrings(t *testing.T) {
 			"package p\n\nfunc Less(a, b float64) bool {\n\treturn a < b\n}\n",
 			[]string{"return a != b", "return a <= b", "return a == b", "return a > b", "return a >= b"},
 		},
-		// The type check may not know the terms have no order.
+		// Its terms have no order, so only != builds; it isn't subsumed.
 		"type parameter": {
 			"package p\n\ntype A struct{}\n\ntype B struct{}\n\nfunc Same[T *A | *B](p, q T) bool {\n\treturn p == q\n}\n",
-			[]string{"return p != q", "return p < q", "return p <= q", "return p > q", "return p >= q"},
+			[]string{"return p != q"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

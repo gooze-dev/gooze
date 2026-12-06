@@ -239,7 +239,7 @@ func isUnordered(t types.Type) bool {
 	if param, ok := t.(*types.TypeParam); ok {
 		iface, ok := param.Constraint().Underlying().(*types.Interface)
 
-		return ok && !hasTypeTerms(iface)
+		return !ok || !orderedTerms(iface)
 	}
 
 	basic, ok := t.Underlying().(*types.Basic)
@@ -251,17 +251,45 @@ func isUnordered(t types.Type) bool {
 	return basic.Info()&types.IsOrdered == 0 //gooze:ignore comparison
 }
 
-// hasTypeTerms reports whether iface, or an interface it embeds, lists
-// types, as ~int | ~float64 does; any and comparable don't.
-func hasTypeTerms(iface *types.Interface) bool {
+// orderedTerms reports whether iface, with the interfaces it embeds, lists
+// types and all of them have an order, as ~int | ~float64 does: only then
+// can its type parameters be ordered. any and comparable list none, and
+// *A | *B lists pointers.
+func orderedTerms(iface *types.Interface) bool {
+	terms := 0
+
 	for embedded := range iface.EmbeddedTypes() {
-		inner, ok := embedded.Underlying().(*types.Interface)
-		if !ok || hasTypeTerms(inner) {
-			return true
+		var termTypes []types.Type
+
+		switch e := embedded.(type) {
+		case *types.Union:
+			for i := range e.Len() {
+				termTypes = append(termTypes, e.Term(i).Type())
+			}
+		default:
+			if inner, ok := e.Underlying().(*types.Interface); ok {
+				if !orderedTerms(inner) {
+					return false
+				}
+
+				terms++
+
+				continue
+			}
+
+			termTypes = append(termTypes, e)
+		}
+
+		for _, term := range termTypes {
+			if isUnordered(term) {
+				return false
+			}
+
+			terms++
 		}
 	}
 
-	return false
+	return terms > 0
 }
 
 // isIndexed reports whether a range over a value of type t gives keys in
