@@ -106,8 +106,8 @@ func (c *comparison) addTested(report m.Report) {
 	hash, ok := c.hashes[report.Source.Key()]
 
 	switch {
-	// Equivalent mutant: without a stored hash, no stored report of the
-	// source counts it as edited, so || is && here.
+	// Equivalent mutant: a tested report always has an origin, so || is &&
+	// here.
 	case !ok || report.Source.Origin == nil: //gooze:ignore logical
 	case hash != report.Source.Origin.Hash:
 		c.edited[report.Source.Key()] = true
