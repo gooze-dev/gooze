@@ -248,9 +248,9 @@ func TestRunMutagensListsItsValues(t *testing.T) {
 	assert.Equal(t, KindStringList, field.Kind)
 	assert.Equal(t, []string{
 		"arithmetic", "boolean", "numbers", "comparison", "logical", "unary",
-		"bitwise", "increment", "assignment", "branch", "statement", "loop", "return", "strings",
+		"bitwise", "increment", "assignment", "branch", "statement", "loop", "return", "strings", "concurrency",
 	}, field.Enum, "each item of run.mutagens must be one of these")
-	assert.Equal(t, "Mutagens to run (arithmetic, boolean, numbers, comparison, logical, unary, bitwise, increment, assignment, branch, statement, loop, return, strings); empty runs the default ones, all but branch, statement, loop, return and strings. They are the mutagens of a full run; --mutagens narrows a run to some, whose reports go to run/.", field.Doc)
+	assert.Equal(t, "Mutagens to run (arithmetic, boolean, numbers, comparison, logical, unary, bitwise, increment, assignment, branch, statement, loop, return, strings, concurrency); empty runs the default ones, all but branch, statement, loop, return, strings and concurrency. They are the mutagens of a full run; --mutagens narrows a run to some, whose reports go to run/.", field.Doc)
 }
 
 func TestReportFormatListsItsValues(t *testing.T) {
