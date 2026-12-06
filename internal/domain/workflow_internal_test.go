@@ -289,8 +289,14 @@ func (w *deadlineWorkspace) Run(ctx context.Context, mutation m.Mutation) (m.Res
 	return resultForStatus(mutation, rpt.Killed), nil
 }
 
-func (w *deadlineWorkspace) Close(context.Context)                        {}
-func (w *deadlineWorkspace) CheckTests(context.Context, m.Mutation) error { return nil }
+func (w *deadlineWorkspace) Close(context.Context) {}
+
+// CheckTests takes a millisecond, which a coarse clock still measures.
+func (w *deadlineWorkspace) CheckTests(context.Context, m.Mutation) error {
+	time.Sleep(time.Millisecond)
+
+	return nil
+}
 
 // startReporter shows nothing; the rest of Reporter is left nil.
 type startReporter struct{ Reporter }
