@@ -73,14 +73,15 @@ func runReportsHint(score domain.MutationScore) string {
 		reset = "Stored results of files in scope used the cache key of another gooze version, so they are tested again."
 	}
 
-	return joinLines(sinceStoredHint(score.SinceStored), reset, reports, flaky, thresholds)
+	return joinLines(reset, sinceStoredHint(score.SinceStored), reports, flaky, thresholds)
 }
 
-// listedKills is how many killed survivors the end of a run names.
+// listedKills is how many places of killed survivors the end of a run names.
 const listedKills = 10
 
 // sinceStoredHint compares the run's results with the stored ones: the
-// survivors it killed, by place, those still alive and the new ones; "" when
+// survivors it killed, by place, those still alive, the killed mutants that
+// survive now, and the survivors of edited files it couldn't compare; "" when
 // nothing is stored to compare.
 func sinceStoredHint(since *domain.SinceStored) string {
 	if since == nil {
@@ -92,7 +93,13 @@ func sinceStoredHint(since *domain.SinceStored) string {
 		noun = "survivor"
 	}
 
-	counts := fmt.Sprintf("Since the stored results: %d %s killed, %d still alive, %d new.", len(since.Killed), noun, since.StillAlive, since.New)
+	edited := ""
+	// Equivalent mutant: a count is never negative, so > 0 is != 0.
+	if since.Edited > 0 { //gooze:ignore comparison
+		edited = fmt.Sprintf("; %d in edited files not compared", since.Edited)
+	}
+
+	counts := fmt.Sprintf("Since the stored results: %d %s killed, %d still alive, %d newly surviving%s.", len(since.Killed), noun, since.StillAlive, since.NewlySurviving, edited)
 	if len(since.Killed) == 0 {
 		return counts
 	}
@@ -103,7 +110,11 @@ func sinceStoredHint(since *domain.SinceStored) string {
 	more := ""
 	// Equivalent mutant: the count is never negative, so > 0 is != 0.
 	if hidden := len(places) - len(listed); hidden > 0 { //gooze:ignore comparison
-		more = fmt.Sprintf(", and %d more", hidden)
+		more = fmt.Sprintf(", and %d more places", hidden)
+		// Equivalent mutant: hidden is above 0 here, so == 1 is <= 1.
+		if hidden == 1 { //gooze:ignore comparison
+			more = ", and 1 more place"
+		}
 	}
 
 	return counts + "\nKilled: " + strings.Join(listed, ", ") + more + "."

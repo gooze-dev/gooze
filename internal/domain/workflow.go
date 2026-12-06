@@ -577,7 +577,7 @@ func (w *workflow) finalizeReports(ctx context.Context, args TestArgs, sel Selec
 	defer closeSpill("reports", reports)
 
 	// Read before the save replaces them.
-	run.since = sinceStored(run)
+	run.since = sinceStored(run, args.Thresholds.TimeoutsKilled)
 
 	if err := w.saveReports(ctx, sel, reportsDir, sources, reports); err != nil {
 		return err
