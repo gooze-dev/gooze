@@ -138,8 +138,22 @@ func TestTestChecks_MutantTimeoutFollowsThePackagesBaseline(t *testing.T) {
 	assert.Equal(t, 2*time.Minute, checks.mutantTimeout("/p/b", 2*time.Minute), "a package without a baseline")
 }
 
+func TestTestChecks_MutantTimeoutScalesWithTheWorkers(t *testing.T) {
+	checks := newTestChecks(baselinePolicy{runs: 1, timeoutFactor: 5, parallel: 4}, TestSelectionPackage, WorkspaceOverlay)
+
+	require.NoError(t, checks.check("/p/a", func() (time.Duration, error) { return 10 * time.Second, nil }))
+
+	assert.Equal(t, 200*time.Second, checks.mutantTimeout("/p/a", time.Hour), "4 workers share what the baseline had alone")
+	assert.Equal(t, 20, checks.timeoutFactor())
+	assert.Equal(t, 5, newTestChecks(baselinePolicy{timeoutFactor: 5}, TestSelectionPackage, WorkspaceOverlay).timeoutFactor(), "one worker at least")
+}
+
 func TestBaselinePolicy_TimeoutFactor(t *testing.T) {
-	assert.Equal(t, 5, TestArgs{TimeoutFactor: 5}.baselinePolicy().timeoutFactor)
+	policy := TestArgs{TimeoutFactor: 5, Threads: 3}.baselinePolicy()
+
+	assert.Equal(t, 5, policy.timeoutFactor)
+	assert.Equal(t, 3, policy.parallel)
+	assert.Equal(t, 1, TestArgs{}.baselinePolicy().parallel, "one worker at least")
 }
 
 func TestLogMutantTimeout(t *testing.T) {

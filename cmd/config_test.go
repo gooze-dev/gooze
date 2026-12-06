@@ -57,7 +57,7 @@ func TestConfigDefaults(t *testing.T) {
 		"run.test_selection":             "package",
 		"run.diff_coverage":              false,
 		"run.timeout_retries":            0,
-		"run.timeout_factor":             0,
+		"run.timeout_factor":             10,
 		"run.test_flags":                 []string{},
 		"mutagen.comparison.enum_bounds": false,
 		"mutagen.comparison.subsumption": true,

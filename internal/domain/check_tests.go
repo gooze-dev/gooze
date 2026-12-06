@@ -175,7 +175,14 @@ func (c *testChecks) mutantTimeout(dir string, limit time.Duration) time.Duratio
 	// Waits for a check another worker still runs, so baseline is set.
 	entry.once.Do(func() {})
 
-	return derivedTimeout(entry.baseline, c.policy.timeoutFactor, limit)
+	return derivedTimeout(entry.baseline, c.timeoutFactor(), limit)
+}
+
+// timeoutFactor is how many times its baseline time a mutant may take: the
+// factor run.timeout_factor sets, times the workers that share the machine
+// the baseline had alone.
+func (c *testChecks) timeoutFactor() int {
+	return c.policy.timeoutFactor * max(c.policy.parallel, 1)
 }
 
 // minDerivedTimeout is the shortest timeout derived from a baseline time: a
@@ -225,7 +232,7 @@ func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Worksp
 		}
 
 		baseline, err := w.runBaseline(ctx, checks, checker, mutation, progress.Package, timeout)
-		logMutantTimeout(progress.Package, baseline, err, checks.policy.timeoutFactor, timeout)
+		logMutantTimeout(progress.Package, baseline, err, checks.timeoutFactor(), timeout)
 
 		if reportsProgress {
 			progress.Done = true

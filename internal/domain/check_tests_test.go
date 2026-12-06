@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
@@ -13,16 +14,27 @@ import (
 	m "gooze.dev/pkg/gooze/internal/model"
 )
 
-func TestOrchestrator_Overlay_CheckTestsRunsWithoutOverlay(t *testing.T) {
+func TestOrchestrator_Overlay_CheckTestsRebuildsLikeAMutant(t *testing.T) {
 	fsAdapter := domainmocks.NewMockSourceFSAdapter(t)
 	trAdapter := domainmocks.NewMockTestRunnerAdapter(t)
 	ctx := context.Background()
 	mutation := makeTestMutation()
 	mutation.Source.Origin.ShortPath = "internal/max/main.go"
+	tmpDir := m.Path("/tmp/ovl")
 
 	fsAdapter.EXPECT().FindProjectRoot(ctx, m.Path("/project/main.go")).Return(m.Path("/project"), nil).Twice()
-	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "").Return("ok", nil).Once()
-	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "").Return("--- FAIL: TestMax\nFAIL\n", errors.New("exit status 1")).Once()
+	fsAdapter.EXPECT().ReadFile(ctx, m.Path("/project/main.go")).Return([]byte("package main\n"), nil).Twice()
+	fsAdapter.EXPECT().CreateTempDir(ctx, "gooze-overlay-*").Return(tmpDir, nil).Once()
+	fsAdapter.EXPECT().JoinPath(ctx, string(tmpDir), "mutant.go").Return(m.Path("/tmp/ovl/mutant.go"))
+	fsAdapter.EXPECT().JoinPath(ctx, string(tmpDir), "overlay.json").Return(m.Path("/tmp/ovl/overlay.json"))
+	// The source with a comment more: its package and tests rebuild, as a
+	// mutant's do, instead of coming from the build cache.
+	fsAdapter.EXPECT().WriteFile(ctx, m.Path("/tmp/ovl/mutant.go"), []byte("package main\n\n// gooze: baseline\n"), os.FileMode(0o600)).Return(nil)
+	fsAdapter.EXPECT().WriteFile(ctx, m.Path("/tmp/ovl/overlay.json"),
+		[]byte(`{"Replace":{"/project/main.go":"/tmp/ovl/mutant.go"}}`), os.FileMode(0o600)).Return(nil)
+	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "/tmp/ovl/overlay.json").Return("ok", nil).Once()
+	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "/tmp/ovl/overlay.json").Return("--- FAIL: TestMax\nFAIL\n", errors.New("exit status 1")).Once()
+	fsAdapter.EXPECT().RemoveAll(mock.Anything, tmpDir).Return(nil)
 
 	ws := domain.NewOrchestrator(fsAdapter, trAdapter).NewWorkspace(domain.WorkspaceOverlay)
 	defer ws.Close(ctx)
@@ -81,7 +93,8 @@ func TestOrchestrator_Overlay_CheckTestsOverMemoryLimit(t *testing.T) {
 	mutation.Source.Origin.ShortPath = "internal/max/main.go"
 
 	fsAdapter.EXPECT().FindProjectRoot(ctx, m.Path("/project/main.go")).Return(m.Path("/project"), nil)
-	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "").
+	expectBaselineOverlay(ctx, fsAdapter)
+	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "/tmp/ovl/overlay.json").
 		Return("=== RUN   TestMax\n", fmt.Errorf("go test held more than 4096 MiB: %w", domain.ErrMemoryLimit)).Once()
 
 	ws := domain.NewOrchestrator(fsAdapter, trAdapter).NewWorkspace(domain.WorkspaceOverlay)
@@ -106,7 +119,8 @@ func TestOrchestrator_Overlay_CheckTestsOverDiskLimit(t *testing.T) {
 	mutation.Source.Origin.ShortPath = "internal/max/main.go"
 
 	fsAdapter.EXPECT().FindProjectRoot(ctx, m.Path("/project/main.go")).Return(m.Path("/project"), nil)
-	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "").
+	expectBaselineOverlay(ctx, fsAdapter)
+	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "/tmp/ovl/overlay.json").
 		Return("=== RUN   TestMax\n", fmt.Errorf("go test wrote more than 1024 MiB: %w", domain.ErrDiskLimit)).Once()
 
 	ws := domain.NewOrchestrator(fsAdapter, trAdapter).NewWorkspace(domain.WorkspaceOverlay)
@@ -120,4 +134,15 @@ func TestOrchestrator_Overlay_CheckTestsOverDiskLimit(t *testing.T) {
 	require.False(t, failing.OverMemory)
 	require.False(t, failing.TimedOut)
 	require.EqualError(t, err, "tests of ./internal/max write more temp files than run.mutation_disk allows without any mutation")
+}
+
+// expectBaselineOverlay expects the overlay of a baseline check of
+// /project/main.go, written to /tmp/ovl.
+func expectBaselineOverlay(ctx context.Context, fsAdapter *domainmocks.MockSourceFSAdapter) {
+	fsAdapter.EXPECT().ReadFile(ctx, m.Path("/project/main.go")).Return([]byte("package main\n"), nil)
+	fsAdapter.EXPECT().CreateTempDir(ctx, "gooze-overlay-*").Return(m.Path("/tmp/ovl"), nil)
+	fsAdapter.EXPECT().JoinPath(ctx, "/tmp/ovl", "mutant.go").Return(m.Path("/tmp/ovl/mutant.go"))
+	fsAdapter.EXPECT().JoinPath(ctx, "/tmp/ovl", "overlay.json").Return(m.Path("/tmp/ovl/overlay.json"))
+	fsAdapter.EXPECT().WriteFile(ctx, mock.Anything, mock.Anything, os.FileMode(0o600)).Return(nil)
+	fsAdapter.EXPECT().RemoveAll(mock.Anything, m.Path("/tmp/ovl")).Return(nil)
 }

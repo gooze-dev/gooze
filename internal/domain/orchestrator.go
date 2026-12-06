@@ -143,7 +143,7 @@ func (ws *workspace) CheckTests(ctx context.Context, mutation m.Mutation) error 
 		return err
 	}
 
-	return runUnmutatedTests(ctx, ws.testAdapter, ws.tmpDir, tmpTestPath, mutation)
+	return runUnmutatedTests(ctx, ws.testAdapter, ws.tmpDir, tmpTestPath, mutation, "")
 }
 
 // copiedTestPath prepares the workspace's copy of the project for mutation
@@ -257,8 +257,8 @@ func (ws *workspace) runTests(ctx context.Context, testPath m.Path) (rpt.TestSta
 // runUnmutatedTests runs the tests of testPath's package in workDir without an
 // overlay and returns a *FailingTestsError for mutation's package when they
 // fail or don't finish before ctx ends.
-func runUnmutatedTests(ctx context.Context, testAdapter TestRunnerAdapter, workDir, testPath m.Path, mutation m.Mutation) error {
-	output, err := testAdapter.RunGoTest(ctx, string(workDir), string(testPath), "")
+func runUnmutatedTests(ctx context.Context, testAdapter TestRunnerAdapter, workDir, testPath m.Path, mutation m.Mutation, overlay m.Path) error {
+	output, err := testAdapter.RunGoTest(ctx, string(workDir), string(testPath), string(overlay))
 	if err == nil {
 		return nil
 	}
@@ -381,8 +381,15 @@ func (ws *overlayWorkspace) writeOverlay(ctx context.Context, sourcePath m.Path,
 	return overlayPath, nil
 }
 
+// baselineComment is added to a source for its baseline check: a change that
+// leaves the code as it is but rebuilds its package and tests, as a mutant
+// does, instead of taking them from the build cache, so the check times
+// what a mutant takes.
+const baselineComment = "\n// gooze: baseline\n"
+
 // CheckTests runs the tests of mutation's package in the project itself,
-// without an overlay.
+// through an overlay of the source with a comment more (see
+// baselineComment).
 func (ws *overlayWorkspace) CheckTests(ctx context.Context, mutation m.Mutation) error {
 	if err := validateMutation(mutation); err != nil {
 		return err
@@ -396,7 +403,17 @@ func (ws *overlayWorkspace) CheckTests(ctx context.Context, mutation m.Mutation)
 		return fmt.Errorf("failed to find project root: %w", err)
 	}
 
-	return runUnmutatedTests(ctx, ws.testAdapter, root, sourcePath, mutation)
+	content, err := ws.fsAdapter.ReadFile(ctx, sourcePath)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", sourcePath, err)
+	}
+
+	overlayPath, err := ws.writeOverlay(ctx, sourcePath, append(content, baselineComment...))
+	if err != nil {
+		return err
+	}
+
+	return runUnmutatedTests(ctx, ws.testAdapter, root, sourcePath, mutation, overlayPath)
 }
 
 // Close removes the worker's temp dir, if any.
