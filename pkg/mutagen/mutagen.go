@@ -75,7 +75,7 @@ func All() []Mutagen {
 		{Type: Branch, Doc: "Inverts and forces if and for conditions, removes if and else blocks and switch case bodies."},
 		{Type: Statement, Doc: "Deletes statements (assignments, calls, defer, go, channel sends); declarations with := are kept."},
 		{Type: Loop, Doc: "Mutates loops (boundary conditions, body removal, break and continue removal, recursive calls), never so that a loop runs forever."},
-		{Type: Return, Doc: `Replaces each returned value with its type's zero value: an error with nil, a computed number, string or bool with 0, "" or false, a pointer, slice, map, channel, func or interface with nil. Needs type information; numeric and bool constants are left to numbers and boolean.`},
+		{Type: Return, Doc: `Replaces each returned value with its type's zero value: an error with nil, a computed number, string or bool with 0, "" or false, a pointer, slice, map, channel, func or interface with nil. It takes the zero of the function's result type, so a custom error becomes nil, and leaves out values already zero, numeric and bool literals (numbers and boolean change those) and recursive calls (loop). Needs type information.`},
 	}
 }
 
