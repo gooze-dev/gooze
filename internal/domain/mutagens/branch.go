@@ -189,9 +189,11 @@ func removeElseBlock(stmt *ast.IfStmt, fset *token.FileSet, content []byte, sour
 		return nil
 	}
 
-	// Remove from the else keyword, after the if block's }, to the end of
-	// the else block.
-	elseKeyword := ifEndOffset + bytes.Index(content[ifEndOffset:], []byte("else"))
+	// Remove from the else keyword, the last "else" between the if block's }
+	// and the else block (a comment may hold another), to the end of the
+	// else block.
+	elseStart, _ := offsetForPos(fset, stmt.Else.Pos())
+	elseKeyword := ifEndOffset + bytes.LastIndex(content[ifEndOffset:elseStart], []byte("else"))
 
 	mutated := replaceRange(content, elseKeyword, elseEndOffset, "")
 
@@ -201,6 +203,10 @@ func removeElseBlock(stmt *ast.IfStmt, fset *token.FileSet, content []byte, sour
 // mutateSwitchStatement empties the body of each clause of a switch.
 func mutateSwitchStatement(stmt *ast.SwitchStmt, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
 	var mutations []m.Mutation
+
+	if terminatingSwitch(stmt.Body) {
+		return nil
+	}
 
 	for _, s := range stmt.Body.List {
 		if clause, ok := s.(*ast.CaseClause); ok {
@@ -221,6 +227,10 @@ func mutateTypeSwitch(stmt *ast.TypeSwitchStmt, fset *token.FileSet, content []b
 		keep = usedNames(assign.Lhs)
 	}
 
+	if terminatingSwitch(stmt.Body) {
+		return nil
+	}
+
 	var mutations []m.Mutation
 
 	for _, s := range stmt.Body.List {
@@ -235,6 +245,10 @@ func mutateTypeSwitch(stmt *ast.TypeSwitchStmt, fset *token.FileSet, content []b
 // mutateSelect empties the body of each communication clause of a select;
 // what a clause declares, as v, ok := <-c, stays used.
 func mutateSelect(stmt *ast.SelectStmt, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
+	if terminatingSelect(stmt.Body) {
+		return nil
+	}
+
 	var mutations []m.Mutation
 
 	for _, s := range stmt.Body.List {
@@ -273,7 +287,7 @@ func usedNames(exprs []ast.Expr) []string {
 // emptyClause replaces the body of a clause, after its colon, with a use of
 // each name of keep, or nothing.
 func emptyClause(colon token.Pos, body []ast.Stmt, keep []string, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
-	if len(body) == 0 {
+	if len(body) == 0 || jumpsOut(body) {
 		return nil
 	}
 
@@ -325,4 +339,138 @@ func invertCondition(cond ast.Expr, fset *token.FileSet, content []byte, source 
 	}
 
 	return mutations
+}
+
+// terminatingSwitch reports whether a switch or type switch with body may end
+// its function: it has a default and each clause ends in a terminating
+// statement. Emptying a clause would leave the function without a return.
+// Breaks aren't looked at, so it may say so of a switch that doesn't; that
+// only loses mutants.
+func terminatingSwitch(body *ast.BlockStmt) bool {
+	hasDefault := false
+
+	for _, s := range body.List {
+		clause, ok := s.(*ast.CaseClause)
+		if !ok || !terminatingList(clause.Body) {
+			return false
+		}
+
+		hasDefault = hasDefault || clause.List == nil
+	}
+
+	return hasDefault
+}
+
+// terminatingSelect reports whether a select with body may end its function:
+// each clause ends in a terminating statement (see terminatingSwitch).
+func terminatingSelect(body *ast.BlockStmt) bool {
+	for _, s := range body.List {
+		clause, ok := s.(*ast.CommClause)
+		if !ok || !terminatingList(clause.Body) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// terminatingList reports whether stmts end in a terminating statement.
+func terminatingList(stmts []ast.Stmt) bool {
+	return len(stmts) > 0 && terminating(stmts[len(stmts)-1])
+}
+
+// terminating reports whether stmt is, or may be, a terminating statement as
+// the Go spec defines them: a return, a goto, a panic, a block or an if with
+// an else that ends in one, a for without a condition, a terminating switch
+// or select, or a fallthrough to the next clause.
+func terminating(stmt ast.Stmt) bool {
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		return terminatingList(s.List)
+	case *ast.IfStmt:
+		return s.Else != nil && terminatingList(s.Body.List) && terminating(s.Else)
+	case *ast.ForStmt:
+		return s.Cond == nil
+	case *ast.LabeledStmt:
+		return terminating(s.Stmt)
+	default:
+		return terminatingJump(stmt) || terminatingChoice(stmt)
+	}
+}
+
+// terminatingJump is terminating for a return, a goto, a fallthrough and a
+// panic.
+func terminatingJump(stmt ast.Stmt) bool {
+	switch s := stmt.(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.BranchStmt:
+		switch s.Tok {
+		case token.GOTO, token.FALLTHROUGH:
+			return true
+		default:
+			return false
+		}
+	case *ast.ExprStmt:
+		return isPanic(s.X)
+	default:
+		return false
+	}
+}
+
+// terminatingChoice is terminating for a switch, a type switch or a select.
+func terminatingChoice(stmt ast.Stmt) bool {
+	switch s := stmt.(type) {
+	case *ast.SwitchStmt:
+		return terminatingSwitch(s.Body)
+	case *ast.TypeSwitchStmt:
+		return terminatingSwitch(s.Body)
+	case *ast.SelectStmt:
+		return terminatingSelect(s.Body)
+	default:
+		return false
+	}
+}
+
+// isPanic reports whether expr calls panic.
+func isPanic(expr ast.Expr) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+
+	fn, ok := call.Fun.(*ast.Ident)
+
+	return ok && fn.Name == "panic"
+}
+
+// jumpsOut reports whether body breaks, continues or goes to a label it
+// doesn't declare: emptying it would leave the label unused.
+func jumpsOut(body []ast.Stmt) bool {
+	declared := map[string]bool{}
+
+	var used []string
+
+	for _, stmt := range body {
+		ast.Inspect(stmt, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.LabeledStmt:
+				declared[node.Label.Name] = true
+			case *ast.BranchStmt:
+				if node.Label != nil {
+					used = append(used, node.Label.Name)
+				}
+			}
+
+			return true
+		})
+	}
+
+	for _, label := range used {
+		if !declared[label] {
+			return true
+		}
+	}
+
+	return false
 }
