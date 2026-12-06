@@ -331,3 +331,41 @@ func TestRunReportsHint_Flaky(t *testing.T) {
 
 	assert.Equal(t, "Flaky tests skipped: ./a: TestX (failed in 1 of 3 runs); ./b: TestY, TestZ (failed in 2 of 3 runs).", runReportsHint(score))
 }
+
+func TestSinceStoredHint(t *testing.T) {
+	assert.Empty(t, sinceStoredHint(nil))
+	assert.Equal(t, "Since the stored results: 0 survivors killed, 2 still alive, 1 new.",
+		sinceStoredHint(&domain.SinceStored{StillAlive: 2, New: 1}))
+
+	killed := func(n int) []domain.Survivor {
+		survivors := make([]domain.Survivor, n)
+		for i := range survivors {
+			survivors[i] = domain.Survivor{Path: "a.go", Line: i + 1, Mutagen: "arithmetic"}
+		}
+
+		return survivors
+	}
+
+	assert.Equal(t, "Since the stored results: 1 survivor killed, 0 still alive, 0 new.\nKilled: a.go:1 (arithmetic).",
+		sinceStoredHint(&domain.SinceStored{Killed: killed(1)}))
+
+	hint := sinceStoredHint(&domain.SinceStored{Killed: killed(25)})
+	assert.Contains(t, hint, "25 survivors killed")
+	assert.Contains(t, hint, "a.go:10 (arithmetic), and 15 more.")
+	assert.NotContains(t, hint, "a.go:11")
+
+	assert.Contains(t, sinceStoredHint(&domain.SinceStored{Killed: killed(11)}), "a.go:10 (arithmetic), and 1 more.")
+
+	hint = sinceStoredHint(&domain.SinceStored{Killed: killed(10)})
+	assert.True(t, strings.HasSuffix(hint, "a.go:10 (arithmetic)."), hint)
+
+	same := domain.Survivor{Path: "a.go", Line: 8, Mutagen: "arithmetic"}
+	other := domain.Survivor{Path: "a.go", Line: 8, Mutagen: "comparison"}
+	assert.Equal(t, "Since the stored results: 4 survivors killed, 0 still alive, 0 new.\nKilled: a.go:8 (arithmetic ×3), a.go:8 (comparison).",
+		sinceStoredHint(&domain.SinceStored{Killed: []domain.Survivor{same, same, same, other}}), "one place per line and mutagen")
+}
+
+func TestRunReportsHint_SinceStored(t *testing.T) {
+	hint := runReportsHint(domain.MutationScore{SinceStored: &domain.SinceStored{New: 1}, CacheReset: true})
+	assert.True(t, strings.HasPrefix(hint, "Since the stored results:"), hint)
+}

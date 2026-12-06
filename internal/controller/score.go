@@ -73,7 +73,75 @@ func runReportsHint(score domain.MutationScore) string {
 		reset = "Stored results of files in scope used the cache key of another gooze version, so they are tested again."
 	}
 
-	return joinLines(reset, reports, flaky, thresholds)
+	return joinLines(sinceStoredHint(score.SinceStored), reset, reports, flaky, thresholds)
+}
+
+// listedKills is how many killed survivors the end of a run names.
+const listedKills = 10
+
+// sinceStoredHint compares the run's results with the stored ones: the
+// survivors it killed, by place, those still alive and the new ones; "" when
+// nothing is stored to compare.
+func sinceStoredHint(since *domain.SinceStored) string {
+	if since == nil {
+		return ""
+	}
+
+	noun := "survivors"
+	if len(since.Killed) == 1 {
+		noun = "survivor"
+	}
+
+	counts := fmt.Sprintf("Since the stored results: %d %s killed, %d still alive, %d new.", len(since.Killed), noun, since.StillAlive, since.New)
+	if len(since.Killed) == 0 {
+		return counts
+	}
+
+	places := killedPlaces(since.Killed)
+	listed := places[:min(listedKills, len(places))]
+
+	more := ""
+	// Equivalent mutant: the count is never negative, so > 0 is != 0.
+	if hidden := len(places) - len(listed); hidden > 0 { //gooze:ignore comparison
+		more = fmt.Sprintf(", and %d more", hidden)
+	}
+
+	return counts + "\nKilled: " + strings.Join(listed, ", ") + more + "."
+}
+
+// killedPlaces names each line and mutagen of killed once, in order, with how
+// many of its mutants were killed when more than one.
+func killedPlaces(killed []domain.Survivor) []string {
+	var (
+		places []string
+		last   string
+		count  int
+	)
+
+	flush := func() {
+		switch count {
+		case 0:
+		case 1:
+			places = append(places, last+")")
+		default:
+			places = append(places, fmt.Sprintf("%s ×%d)", last, count))
+		}
+	}
+
+	for _, survivor := range killed {
+		place := fmt.Sprintf("%s:%d (%s", survivor.Path, survivor.Line, survivor.Mutagen)
+		if place != last {
+			flush()
+
+			last, count = place, 0
+		}
+
+		count++
+	}
+
+	flush()
+
+	return places
 }
 
 func scoreBreakdown(score domain.MutationScore) string {
