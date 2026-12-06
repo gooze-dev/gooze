@@ -6,7 +6,9 @@ import (
 	"go/parser"
 	"go/token"
 	"log/slog"
+	"path"
 	"slices"
+	"strings"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
@@ -34,10 +36,11 @@ type buildChecks struct {
 	// there.
 	unordered map[int]bool
 	skipped   map[string]int
-	// selectors counts the uses of each name the file doesn't declare as x
-	// in x.f: an import's name among them. dotImport is set when the file
-	// imports a package with ".", whose uses can't be counted.
+	// selectors counts the uses of each import's name as x in x.f (see
+	// importNames). dotImport is set when the file imports a package with
+	// ".", whose uses can't be counted.
 	selectors map[string]int
+	imports   map[string]bool
 	dotImport bool
 	// subsumed counts the comparison mutants subsumption left out.
 	subsumed int
@@ -48,7 +51,8 @@ type buildChecks struct {
 // are known to be integer ones, and no operand is known to have no order.
 func newBuildChecks(file *ast.File, fset *token.FileSet, typed typeInfo) *buildChecks {
 	checks := &buildChecks{typed: typed, fset: fset, unordered: map[int]bool{}, skipped: map[string]int{}}
-	checks.selectors, checks.dotImport = selectorNames(file), hasDotImport(file)
+	checks.imports, checks.dotImport = fileImportNames(file), hasDotImport(file)
+	checks.selectors = selectorNames(file, checks.imports)
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
@@ -165,7 +169,7 @@ func stringLit(expr ast.Expr) *ast.BasicLit {
 func (c *buildChecks) keepBuilding(mutationType mgen.Type, mutations []m.Mutation, n ast.Node, fset *token.FileSet, content []byte) []m.Mutation {
 	before := len(mutations)
 
-	if fn, ok := n.(*ast.FuncDecl); ok && mutationType == mgen.Body && c.bodyHoldsLastUse(fn) {
+	if fn, ok := n.(*ast.FuncDecl); ok && mutationType == mgen.Body && fn.Body != nil && c.bodyHoldsLastUse(fn) {
 		mutations = nil
 	}
 
@@ -365,15 +369,15 @@ func (c *buildChecks) logSkipped(file string) {
 	}
 }
 
-// bodyHoldsLastUse reports whether fn's body holds every use of a name the
-// file doesn't declare, such as an import's, so the file wouldn't build
-// without it, or the file has a dot import, whose uses can't be told.
+// bodyHoldsLastUse reports whether fn's body holds every use of an import's
+// name, so the file wouldn't build without it, or the file has a dot
+// import, whose uses can't be told.
 func (c *buildChecks) bodyHoldsLastUse(fn *ast.FuncDecl) bool {
 	if c.dotImport {
 		return true
 	}
 
-	for name, uses := range selectorNames(fn.Body) {
+	for name, uses := range selectorNames(fn.Body, c.imports) {
 		// Equivalent mutant: the body's uses are among the file's, so == is >=.
 		if uses == c.selectors[name] { //gooze:ignore comparison
 			return true
@@ -384,15 +388,16 @@ func (c *buildChecks) bodyHoldsLastUse(fn *ast.FuncDecl) bool {
 }
 
 // selectorNames counts the uses of each identifier x of node in x.f that
-// resolves to nothing in its file, as an import's name.
-func selectorNames(node ast.Node) map[string]int {
+// resolves to nothing in its file and, unless imports is nil, is one of
+// imports.
+func selectorNames(node ast.Node, imports map[string]bool) map[string]int {
 	names := map[string]int{}
 
 	ast.Inspect(node, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok {
-			if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil {
-				// Equivalent mutant: counting down counts both the body and the
-				// file down alike.
+			if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil && (imports == nil || imports[id.Name]) {
+				// Equivalent mutant: counting down counts both the body and
+				// the file down alike.
 				names[id.Name]++ //gooze:ignore increment
 			}
 		}
@@ -401,6 +406,51 @@ func selectorNames(node ast.Node) map[string]int {
 	})
 
 	return names
+}
+
+// fileImportNames returns the names file's imports give their packages: the name
+// an import states, else its path's last element (see pathPackageName). When a
+// name taken from a path isn't used in the file, the package name differs
+// from it, and nil makes every name that resolves to nothing count.
+func fileImportNames(file *ast.File) map[string]bool {
+	names := map[string]bool{}
+	used := selectorNames(file, nil)
+
+	for _, spec := range file.Imports {
+		switch {
+		case spec.Name != nil:
+			names[spec.Name.Name] = true
+		// Equivalent mutant: a count is never negative, so > 0 is != 0.
+		case used[pathPackageName(spec.Path.Value)] > 0: //gooze:ignore comparison
+			names[pathPackageName(spec.Path.Value)] = true
+		default:
+			return nil
+		}
+	}
+
+	return names
+}
+
+// pathPackageName returns the package name an import path most likely has: its
+// last element, without a version, as yaml for "gopkg.in/yaml.v3" or y for
+// "github.com/x/y/v2".
+func pathPackageName(importPath string) string {
+	importPath = strings.Trim(importPath, `"`)
+	name := path.Base(importPath)
+
+	if isVersion(name) && path.Dir(importPath) != "." {
+		name = path.Base(path.Dir(importPath))
+	}
+
+	name, _, _ = strings.Cut(name, ".")
+
+	return name
+}
+
+// isVersion reports whether element is a major version, as v2.
+func isVersion(element string) bool {
+	// Equivalent mutant: path.Base never returns "", so > 1 is != 1.
+	return len(element) > 1 && element[0] == 'v' && strings.Trim(element[1:], "0123456789") == "" //gooze:ignore comparison
 }
 
 // hasDotImport reports whether file imports a package with ".".
