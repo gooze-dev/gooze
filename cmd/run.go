@@ -158,7 +158,7 @@ func configureDiffFlags(cmd *cobra.Command) {
 // configureRunFlags adds run's flags and returns its threshold flags: the
 // plain ones, and the ones for --diff runs.
 func configureRunFlags(cmd *cobra.Command) (report.ThresholdFlags, report.ThresholdFlags) {
-	cmd.Flags().Int64Var(&mutationTimeoutFlag, mutationTimeoutFlagName, int64(schemaDefault[int](config.KeyRunMutationTimeout)), "timeout duration for testing a mutation in seconds")
+	cmd.Flags().Int64Var(&mutationTimeoutFlag, mutationTimeoutFlagName, int64(schemaDefault[int](config.KeyRunMutationTimeout)), "timeout duration for testing a mutation in seconds; with run.timeout_factor, the most a derived timeout can be")
 	bindFlagToConfig(cmd.Flags().Lookup(mutationTimeoutFlagName), config.KeyRunMutationTimeout)
 
 	cmd.Flags().Int64Var(&mutationMemoryFlag, mutationMemoryFlagName, int64(schemaDefault[int](config.KeyRunMutationMemory)), "memory limit of a mutation's tests in MiB, all their processes together; 0, the default, stops them at half of the memory of the machine or container (linux only)")

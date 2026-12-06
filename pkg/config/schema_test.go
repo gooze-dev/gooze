@@ -30,7 +30,7 @@ func TestDefaults(t *testing.T) {
 		KeyRunBaselineRuns:              1,
 		KeyRunFlaky:                     "fail",
 		KeyRunTestSelection:             "package",
-		KeyRunTimeoutFactor:             5,
+		KeyRunTimeoutFactor:             0,
 		KeyRunTimeoutRetries:            0,
 		KeyRunTestFlags:                 []string{},
 		KeyMutagenComparisonEnumBounds:  false,

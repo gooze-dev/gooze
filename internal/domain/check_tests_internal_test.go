@@ -2,6 +2,7 @@ package domain
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	m "gooze.dev/pkg/gooze/internal/model"
 )
 
 func TestLastLines(t *testing.T) {
@@ -108,14 +111,16 @@ func TestDerivedTimeout(t *testing.T) {
 		limit    time.Duration
 		want     time.Duration
 	}{
-		"factor times the baseline": {baseline: 4 * time.Second, factor: 5, limit: 2 * time.Minute, want: 20 * time.Second},
-		"at least the floor":        {baseline: time.Second, factor: 5, limit: 2 * time.Minute, want: 10 * time.Second},
-		"the floor exactly":         {baseline: 2 * time.Second, factor: 5, limit: 2 * time.Minute, want: 10 * time.Second},
+		"factor times the baseline": {baseline: 10 * time.Second, factor: 5, limit: 2 * time.Minute, want: 50 * time.Second},
+		"at least the floor":        {baseline: time.Second, factor: 5, limit: 2 * time.Minute, want: 30 * time.Second},
+		"the floor exactly":         {baseline: 6 * time.Second, factor: 5, limit: 2 * time.Minute, want: 30 * time.Second},
 		"at most the limit":         {baseline: time.Minute, factor: 5, limit: 2 * time.Minute, want: 2 * time.Minute},
 		"a floor above the limit":   {baseline: time.Second, factor: 5, limit: 5 * time.Second, want: 5 * time.Second},
-		"factor off":                {baseline: 4 * time.Second, factor: 0, limit: 2 * time.Minute, want: 2 * time.Minute},
+		"factor off":                {baseline: 10 * time.Second, factor: 0, limit: 2 * time.Minute, want: 2 * time.Minute},
 		"no baseline":               {baseline: 0, factor: 5, limit: 2 * time.Minute, want: 2 * time.Minute},
-		"factor of one":             {baseline: 30 * time.Second, factor: 1, limit: 2 * time.Minute, want: 30 * time.Second},
+		"factor of one":             {baseline: 40 * time.Second, factor: 1, limit: 2 * time.Minute, want: 40 * time.Second},
+		"a factor that overflows":   {baseline: time.Second, factor: 1 << 40, limit: 2 * time.Minute, want: 2 * time.Minute},
+		"overflowing a large limit": {baseline: time.Second, factor: 1<<40 + 1, limit: 1 << 62, want: 1 << 62},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, derivedTimeout(tc.baseline, tc.factor, tc.limit))
@@ -126,10 +131,10 @@ func TestDerivedTimeout(t *testing.T) {
 func TestTestChecks_MutantTimeoutFollowsThePackagesBaseline(t *testing.T) {
 	checks := newTestChecks(baselinePolicy{runs: 1, timeoutFactor: 5}, TestSelectionPackage, WorkspaceOverlay)
 
-	require.NoError(t, checks.check("/p/a", func() (time.Duration, error) { return 4 * time.Second, nil }))
+	require.NoError(t, checks.check("/p/a", func() (time.Duration, error) { return 10 * time.Second, nil }))
 	require.NoError(t, checks.check("/p/a", func() (time.Duration, error) { return time.Hour, nil }), "checked once")
 
-	assert.Equal(t, 20*time.Second, checks.mutantTimeout("/p/a", 2*time.Minute))
+	assert.Equal(t, 50*time.Second, checks.mutantTimeout("/p/a", 2*time.Minute))
 	assert.Equal(t, 2*time.Minute, checks.mutantTimeout("/p/b", 2*time.Minute), "a package without a baseline")
 }
 
@@ -144,15 +149,36 @@ func TestLogMutantTimeout(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	logMutantTimeout("./a", 4*time.Second, nil, 5, 2*time.Minute)
-	assert.Contains(t, logs.String(), "package=./a baseline=4s timeout=20s")
+	logMutantTimeout("./a", 10*time.Second, nil, 5, 2*time.Minute)
+	assert.Contains(t, logs.String(), "package=./a baseline=10s timeout=50s")
 
 	logs.Reset()
 	logMutantTimeout("./a", time.Nanosecond, nil, 5, 2*time.Minute)
-	assert.Contains(t, logs.String(), "timeout=10s", "the shortest baseline")
+	assert.Contains(t, logs.String(), "timeout=30s", "the shortest baseline")
 
 	logs.Reset()
 	logMutantTimeout("./a", 4*time.Second, errors.New("tests fail"), 5, 2*time.Minute)
 	logMutantTimeout("./a", 0, nil, 5, 2*time.Minute)
 	assert.Empty(t, logs.String(), "failing tests, or a check the run cut short")
+}
+
+// pacedChecker takes each of its delays in turn to check the tests.
+type pacedChecker struct {
+	delays []time.Duration
+	calls  int
+}
+
+func (c *pacedChecker) CheckTests(context.Context, m.Mutation) error {
+	time.Sleep(c.delays[c.calls])
+	c.calls++
+
+	return nil
+}
+
+func TestRunBaseline_TheSlowestRunCounts(t *testing.T) {
+	checks := newTestChecks(baselinePolicy{runs: 2}, TestSelectionPackage, WorkspaceOverlay)
+
+	baseline, err := (&workflow{}).runBaseline(context.Background(), checks, &pacedChecker{delays: []time.Duration{40 * time.Millisecond, 0}}, m.Mutation{}, "./a", time.Minute)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, baseline, 40*time.Millisecond)
 }
