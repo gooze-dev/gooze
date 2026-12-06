@@ -171,7 +171,7 @@ func testRunFields() []Field {
 		},
 		{
 			Name: "test_flags", Kind: KindStringList, Default: []string{},
-			Doc: "Extra go test flags for the tests of every mutant, e.g. -short, -race, -tags=integration or -skip=TestSlow; values after =. Not -json, -count, -vet, -overlay, -c or -o, which gooze sets itself.",
+			Doc: "Extra go test flags for the tests of every mutant, e.g. -short, -race, -tags=integration or -skip=TestSlow; values after =. Not -json, -count, -vet, -overlay, -c, -o or the coverage flags, which gooze sets itself or can't run with.",
 		},
 	}
 }

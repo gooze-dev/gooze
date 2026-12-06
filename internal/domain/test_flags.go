@@ -8,7 +8,12 @@ import (
 // goozeTestFlags are the go test flags gooze sets itself (-count, -vet,
 // -overlay) or can't run with: -json changes the output gooze reads, and -c
 // and -o build a test binary instead of running the tests.
-var goozeTestFlags = map[string]bool{"json": true, "count": true, "vet": true, "overlay": true, "c": true, "o": true}
+// The coverage flags make go test instrument the files on disk and ignore
+// -overlay, so every mutant would survive; a mutant's coverage is never read.
+var goozeTestFlags = map[string]bool{
+	"json": true, "count": true, "vet": true, "overlay": true, "c": true, "o": true,
+	"cover": true, "coverpkg": true, "coverprofile": true, "covermode": true,
+}
 
 // ParseTestFlags returns the go test flags of run.test_flags: entries split at
 // spaces. Each one must be a flag, with any value after =, so no package or
