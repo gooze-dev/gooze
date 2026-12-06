@@ -185,9 +185,8 @@ func (c *testChecks) timeoutFactor() int {
 	return c.policy.timeoutFactor * max(c.policy.parallel, 1)
 }
 
-// minDerivedTimeout is the shortest timeout derived from a baseline time: a
-// mutant also rebuilds its package, which a baseline on a warm build cache
-// doesn't.
+// minDerivedTimeout is the shortest timeout derived from a baseline time, for
+// what a baseline doesn't time: a busier machine, a slower test run.
 const minDerivedTimeout = 30 * time.Second
 
 // derivedTimeout returns factor times baseline, at least minDerivedTimeout

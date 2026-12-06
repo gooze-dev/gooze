@@ -110,9 +110,9 @@ type TestArgs struct {
 	// again before it counts as a timeout.
 	TimeoutRetries int
 	// TimeoutFactor derives each package's mutant timeout from how long its
-	// tests take without a mutation: this many times as long, at least 30s
-	// and at most MutationTimeout (run.timeout_factor). 0 keeps
-	// MutationTimeout.
+	// tests take without a mutation, rebuilt as a mutant's are: this many
+	// times as long, times the workers (Threads), at least 30s and at most
+	// MutationTimeout (run.timeout_factor). 0 keeps MutationTimeout.
 	TimeoutFactor int
 	// DiffCoverage reports, in a --diff run, mutants on changed lines no
 	// test runs as not covered without testing them, after one coverage run

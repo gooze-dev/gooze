@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
@@ -27,9 +28,10 @@ func TestOrchestrator_Overlay_CheckTestsRebuildsLikeAMutant(t *testing.T) {
 	fsAdapter.EXPECT().CreateTempDir(ctx, "gooze-overlay-*").Return(tmpDir, nil).Once()
 	fsAdapter.EXPECT().JoinPath(ctx, string(tmpDir), "mutant.go").Return(m.Path("/tmp/ovl/mutant.go"))
 	fsAdapter.EXPECT().JoinPath(ctx, string(tmpDir), "overlay.json").Return(m.Path("/tmp/ovl/overlay.json"))
-	// The source with a comment more: its package and tests rebuild, as a
-	// mutant's do, instead of coming from the build cache.
-	fsAdapter.EXPECT().WriteFile(ctx, m.Path("/tmp/ovl/mutant.go"), []byte("package main\n\n// gooze: baseline\n"), os.FileMode(0o600)).Return(nil)
+	// The source with a function more, named anew each run: its package,
+	// and every package built on it, rebuild as a mutant's do instead of
+	// coming from the build cache.
+	fsAdapter.EXPECT().WriteFile(ctx, m.Path("/tmp/ovl/mutant.go"), mock.MatchedBy(isBaselineSource), os.FileMode(0o600)).Return(nil)
 	fsAdapter.EXPECT().WriteFile(ctx, m.Path("/tmp/ovl/overlay.json"),
 		[]byte(`{"Replace":{"/project/main.go":"/tmp/ovl/mutant.go"}}`), os.FileMode(0o600)).Return(nil)
 	trAdapter.EXPECT().RunGoTest(ctx, "/project", "/project/main.go", "/tmp/ovl/overlay.json").Return("ok", nil).Once()
@@ -65,6 +67,13 @@ func TestOrchestrator_DeepCopy_CheckTestsRunsInTheCopy(t *testing.T) {
 	fsAdapter.EXPECT().CopyDir(ctx, projectRoot, tmpDir).Return(nil)
 	fsAdapter.EXPECT().RelPath(ctx, projectRoot, m.Path(mutation.Source.Test.FullPath)).Return(m.Path("main_test.go"), nil)
 	fsAdapter.EXPECT().JoinPath(ctx, string(tmpDir), "main_test.go").Return(m.Path("/tmp/mut/main_test.go"))
+	// The copy's source gets the baseline function for the check, then its
+	// own content back.
+	fsAdapter.EXPECT().RelPath(ctx, projectRoot, m.Path("/project/main.go")).Return(m.Path("main.go"), nil)
+	fsAdapter.EXPECT().JoinPath(ctx, string(tmpDir), "main.go").Return(m.Path("/tmp/mut/main.go"))
+	fsAdapter.EXPECT().ReadFile(ctx, m.Path("/tmp/mut/main.go")).Return([]byte("package main\n"), nil)
+	fsAdapter.EXPECT().WriteFile(ctx, m.Path("/tmp/mut/main.go"), mock.MatchedBy(isBaselineSource), os.FileMode(0o600)).Return(nil).Once()
+	fsAdapter.EXPECT().WriteFile(mock.Anything, m.Path("/tmp/mut/main.go"), []byte("package main\n"), os.FileMode(0o600)).Return(nil).Once()
 	// The tests hang until the timeout cancels them.
 	trAdapter.EXPECT().RunGoTest(ctx, "/tmp/mut", "/tmp/mut/main_test.go", "").
 		RunAndReturn(func(context.Context, string, string, string) (string, error) {
@@ -145,4 +154,10 @@ func expectBaselineOverlay(ctx context.Context, fsAdapter *domainmocks.MockSourc
 	fsAdapter.EXPECT().JoinPath(ctx, "/tmp/ovl", "overlay.json").Return(m.Path("/tmp/ovl/overlay.json"))
 	fsAdapter.EXPECT().WriteFile(ctx, mock.Anything, mock.Anything, os.FileMode(0o600)).Return(nil)
 	fsAdapter.EXPECT().RemoveAll(mock.Anything, m.Path("/tmp/ovl")).Return(nil)
+}
+
+// isBaselineSource reports whether content is "package main\n" with a
+// baseline function added.
+func isBaselineSource(content []byte) bool {
+	return regexp.MustCompile(`^package main\n\nfunc goozeBaseline[0-9a-z]+\(\) \{\}\n$`).Match(content)
 }

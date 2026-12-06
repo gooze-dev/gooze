@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
@@ -136,12 +139,30 @@ func (ws *workspace) Run(ctx context.Context, mutation m.Mutation) (m.Result, er
 }
 
 // CheckTests runs the tests of mutation's package in the workspace's copy of
-// the project, without the mutation.
+// the project, with its source as baselineSource makes it: the copy is
+// reused, and holds the builds of earlier packages.
 func (ws *workspace) CheckTests(ctx context.Context, mutation m.Mutation) error {
 	tmpTestPath, err := ws.copiedTestPath(ctx, mutation)
 	if err != nil {
 		return err
 	}
+
+	tmpSourcePath, err := ws.tmpPath(ctx, m.Path(mutation.Source.Origin.FullPath))
+	if err != nil {
+		return err
+	}
+
+	original, err := ws.fsAdapter.ReadFile(ctx, tmpSourcePath)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", tmpSourcePath, err)
+	}
+
+	restore, err := ws.applyMutation(ctx, tmpSourcePath, baselineSource(original))
+	if err != nil {
+		return err
+	}
+
+	defer restore()
 
 	return runUnmutatedTests(ctx, ws.testAdapter, ws.tmpDir, tmpTestPath, mutation, "")
 }
@@ -254,9 +275,9 @@ func (ws *workspace) runTests(ctx context.Context, testPath m.Path) (rpt.TestSta
 	return testStatus(ctx, ws.testAdapter, ws.tmpDir, testPath, "")
 }
 
-// runUnmutatedTests runs the tests of testPath's package in workDir without an
-// overlay and returns a *FailingTestsError for mutation's package when they
-// fail or don't finish before ctx ends.
+// runUnmutatedTests runs the tests of testPath's package in workDir, through
+// overlay when it isn't empty, and returns a *FailingTestsError for
+// mutation's package when they fail or don't finish before ctx ends.
 func runUnmutatedTests(ctx context.Context, testAdapter TestRunnerAdapter, workDir, testPath m.Path, mutation m.Mutation, overlay m.Path) error {
 	output, err := testAdapter.RunGoTest(ctx, string(workDir), string(testPath), string(overlay))
 	if err == nil {
@@ -381,15 +402,21 @@ func (ws *overlayWorkspace) writeOverlay(ctx context.Context, sourcePath m.Path,
 	return overlayPath, nil
 }
 
-// baselineComment is added to a source for its baseline check: a change that
-// leaves the code as it is but rebuilds its package and tests, as a mutant
-// does, instead of taking them from the build cache, so the check times
-// what a mutant takes.
-const baselineComment = "\n// gooze: baseline\n"
+// baselineNonce names the function baselineSource adds, anew each run.
+var baselineNonce = strconv.FormatInt(time.Now().UnixNano(), 36)
+
+// baselineSource returns content with an unused function added: code that
+// tests the same, but compiles to a package of its own, so the package and
+// every package built on it, its tests' among them, rebuild as a mutant's
+// do instead of coming from the build cache. Its name changes each run, so
+// no run's cache holds it either. The baseline check then times what a
+// mutant takes.
+func baselineSource(content []byte) []byte {
+	return slices.Concat(content, []byte("\nfunc goozeBaseline"+baselineNonce+"() {}\n"))
+}
 
 // CheckTests runs the tests of mutation's package in the project itself,
-// through an overlay of the source with a comment more (see
-// baselineComment).
+// through an overlay of its source as baselineSource makes it.
 func (ws *overlayWorkspace) CheckTests(ctx context.Context, mutation m.Mutation) error {
 	if err := validateMutation(mutation); err != nil {
 		return err
@@ -408,7 +435,7 @@ func (ws *overlayWorkspace) CheckTests(ctx context.Context, mutation m.Mutation)
 		return fmt.Errorf("read %s: %w", sourcePath, err)
 	}
 
-	overlayPath, err := ws.writeOverlay(ctx, sourcePath, append(content, baselineComment...))
+	overlayPath, err := ws.writeOverlay(ctx, sourcePath, baselineSource(content))
 	if err != nil {
 		return err
 	}
