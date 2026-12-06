@@ -240,24 +240,7 @@ func calleeName(call *ast.CallExpr) string {
 // genericSignature returns the uninstantiated signature of the generic
 // function call calls, or nil for any other call.
 func (z returnZeros) genericSignature(call *ast.CallExpr) *types.Signature {
-	var id *ast.Ident
-
-	switch fn := ast.Unparen(call.Fun).(type) {
-	case *ast.Ident:
-		id = fn
-	case *ast.SelectorExpr:
-		id = fn.Sel
-	case *ast.IndexExpr:
-		id, _ = ast.Unparen(fn.X).(*ast.Ident)
-	case *ast.IndexListExpr:
-		id, _ = ast.Unparen(fn.X).(*ast.Ident)
-	}
-
-	if id == nil {
-		return nil
-	}
-
-	fn, ok := z.info.Uses[id].(*types.Func)
+	fn, ok := z.info.Uses[calleeIdent(call.Fun)].(*types.Func)
 	// Equivalent mutant: a count is never negative, so == 0 is <= 0.
 	if !ok || fn.Origin().Signature().TypeParams().Len() == 0 { //gooze:ignore comparison
 		return nil
@@ -292,4 +275,21 @@ func (z returnZeros) generic(call *ast.CallExpr) bool {
 	_, instance := z.info.Instances[id]
 
 	return instance
+}
+
+// calleeIdent returns the identifier that names the function fun calls: f,
+// x.f, and either with type arguments, as lib.F[int]; or nil.
+func calleeIdent(fun ast.Expr) *ast.Ident {
+	switch fn := ast.Unparen(fun).(type) {
+	case *ast.Ident:
+		return fn
+	case *ast.SelectorExpr:
+		return fn.Sel
+	case *ast.IndexExpr:
+		return calleeIdent(fn.X)
+	case *ast.IndexListExpr:
+		return calleeIdent(fn.X)
+	default:
+		return nil
+	}
 }

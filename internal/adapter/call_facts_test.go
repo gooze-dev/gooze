@@ -2,11 +2,13 @@ package adapter
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"gooze.dev/pkg/gooze/internal/domain"
 )
@@ -215,4 +217,18 @@ func TestSymmetric(t *testing.T) {
 	}
 
 	assert.False(t, symmetric["Move"])
+}
+
+func TestExprTypes_CallFactsOfAQualifiedGenericCall(t *testing.T) {
+	lib := "package lib\n\nfunc Second[A, B any](a A, b B) B { return b }\n"
+	src := "package p\n\nimport \"example.com/p/lib\"\n\nfunc F(x int8) int8 {\n\tvar r int8\n\tr = lib.Second[int8](2, x)\n\n\treturn r\n}\n"
+
+	dir := writeModule(t, map[string]string{"p.go": src})
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "lib"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lib", "lib.go"), []byte(lib), 0o600))
+
+	facts := newTestExprTypes(t).CallFacts(context.Background(), filepath.Join(dir, "p.go"))
+
+	start := strings.Index(src, "lib.Second[int8](2, x)")
+	assert.False(t, facts[domain.Span{Start: start, End: start + len("lib.Second[int8](2, x)")}].HasSwap, "B would be inferred from 2")
 }
