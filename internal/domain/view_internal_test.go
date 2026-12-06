@@ -1,16 +1,15 @@
 package domain
 
 import (
-	"slices"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	m "gooze.dev/pkg/gooze/internal/model"
 	pkg "gooze.dev/pkg/gooze/pkg"
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
-
-	"github.com/stretchr/testify/assert"
-	m "gooze.dev/pkg/gooze/internal/model"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
 
@@ -94,47 +93,65 @@ func TestShapeSummary_TopOfEveryFileOrMoreKeepsThePathOrder(t *testing.T) {
 	}
 }
 
-func TestSummarizeView_CollectsTheTestTime(t *testing.T) {
+func TestSummarizeView_Slowest(t *testing.T) {
 	source := rpt.Source{Origin: &rpt.File{ShortPath: "a.go", FullPath: "/p/a.go", Hash: "a"}}
+	diff := func(line int) *[]byte {
+		d := fmt.Appendf(nil, "--- original\n+++ mutated\n@@ -%d +%d @@\n-a\n+b\n", line, line)
+		return &d
+	}
 	reports, err := pkg.FromSlice([]m.Report{
-		{Source: source, Line: 3, Result: m.Result{mgen.Arithmetic: {{MutationID: "1", Status: rpt.Killed, Duration: 2 * time.Second}}}},
-		{Source: source, Line: 7, Result: m.Result{mgen.Comparison: {{MutationID: "2", Status: rpt.Survived, Duration: time.Second}}}},
-		{Source: source, Line: 9, Result: m.Result{mgen.Comparison: {{MutationID: "3", Status: rpt.NotCovered}}}},
-		{Source: source, Line: 11, Result: m.Result{mgen.Comparison: {{MutationID: "4", Status: rpt.Killed, Duration: 1}}}},
+		{Source: source, Diff: diff(3), Result: m.Result{mgen.Arithmetic: {{MutationID: "1", Status: rpt.Killed, Duration: 2 * time.Second}}}},
+		{Source: source, Diff: diff(7), Result: m.Result{
+			mgen.Comparison: {{MutationID: "3", Status: rpt.Survived, Duration: time.Second}, {MutationID: "2", Status: rpt.Killed, Duration: time.Second}},
+			mgen.Arithmetic: {{MutationID: "4", Status: rpt.Killed, Duration: time.Second}},
+		}},
+		{Source: source, Diff: diff(9), Result: m.Result{mgen.Comparison: {{MutationID: "5", Status: rpt.NotCovered}}}},
+		{Source: source, Diff: diff(11), Result: m.Result{mgen.Comparison: {{MutationID: "6", Status: rpt.Killed, Duration: 1}}}},
 	})
 	require.NoError(t, err)
 
-	summary, err := summarizeView(reports, nil)
-	require.NoError(t, err)
+	t.Run("lists the slowest first, ties by place, mutagen and id", func(t *testing.T) {
+		summary, err := summarizeView(reports, nil, 4)
+		require.NoError(t, err)
 
-	assert.ElementsMatch(t, []SlowMutant{
-		{Path: "a.go", Line: 3, Mutagen: "arithmetic", Duration: 2 * time.Second},
-		{Path: "a.go", Line: 7, Mutagen: "comparison", Duration: time.Second},
-		{Path: "a.go", Line: 11, Mutagen: "comparison", Duration: 1},
-	}, summary.Slowest, "a mutant no test ran has no time")
+		assert.Equal(t, []SlowMutant{
+			{Path: "a.go", Line: 3, Mutagen: "arithmetic", MutationID: "1", Duration: 2 * time.Second},
+			{Path: "a.go", Line: 7, Mutagen: "arithmetic", MutationID: "4", Duration: time.Second},
+			{Path: "a.go", Line: 7, Mutagen: "comparison", MutationID: "2", Duration: time.Second},
+			{Path: "a.go", Line: 7, Mutagen: "comparison", MutationID: "3", Duration: time.Second},
+		}, summary.Slowest)
+	})
+
+	t.Run("keeps a mutant no test ran out", func(t *testing.T) {
+		summary, err := summarizeView(reports, nil, 9)
+		require.NoError(t, err)
+
+		assert.Len(t, summary.Slowest, 5)
+		assert.Equal(t, 11, summary.Slowest[4].Line)
+	})
+
+	t.Run("lists one", func(t *testing.T) {
+		summary, err := summarizeView(reports, nil, 1)
+		require.NoError(t, err)
+
+		assert.Equal(t, "1", summary.Slowest[0].MutationID)
+		assert.Len(t, summary.Slowest, 1)
+	})
+
+	t.Run("collects none unasked", func(t *testing.T) {
+		summary, err := summarizeView(reports, nil, 0)
+		require.NoError(t, err)
+
+		assert.Empty(t, summary.Slowest)
+	})
 }
 
-func TestShapeSummary_Slowest(t *testing.T) {
-	all := []SlowMutant{
-		{Path: "b.go", Line: 1, Duration: time.Second},
-		{Path: "a.go", Line: 9, Duration: 3 * time.Second},
-		{Path: "a.go", Line: 2, Duration: time.Second},
-		{Path: "c.go", Line: 4, Duration: 2 * time.Second},
+func TestKeepSlowest(t *testing.T) {
+	var held []SlowMutant
+	for _, d := range []time.Duration{3, 1, 5, 4, 2} {
+		held = keepSlowest(held, SlowMutant{Line: int(d), Duration: d}, 3)
 	}
 
-	summary := ReportSummary{Slowest: slices.Clone(all)}
-	shapeSummary(&summary, ViewArgs{Slowest: 3})
-	assert.Equal(t, []SlowMutant{all[1], all[3], all[2]}, summary.Slowest, "slowest first, ties by place")
-
-	summary = ReportSummary{Slowest: slices.Clone(all)}
-	shapeSummary(&summary, ViewArgs{})
-	assert.Nil(t, summary.Slowest, "not asked for")
-
-	summary = ReportSummary{Slowest: slices.Clone(all)}
-	shapeSummary(&summary, ViewArgs{Slowest: 1})
-	assert.Equal(t, []SlowMutant{all[1]}, summary.Slowest)
-
-	summary = ReportSummary{Slowest: slices.Clone(all)}
-	shapeSummary(&summary, ViewArgs{Slowest: 9})
-	assert.Len(t, summary.Slowest, 4)
+	assert.Equal(t, []SlowMutant{{Line: 5, Duration: 5}, {Line: 4, Duration: 4}, {Line: 3, Duration: 3}}, held)
+	assert.Empty(t, keepSlowest(nil, SlowMutant{Duration: 1}, 0), "none asked for")
 }

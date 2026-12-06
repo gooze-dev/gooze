@@ -925,7 +925,7 @@ func (rs *LocalReportStore) computeReportHash(result m.Result) string {
 // durationMS returns d in milliseconds, at least 1 for a test that ran, so
 // it never reads like no test (0).
 func durationMS(d time.Duration) int64 {
-	// Equivalent mutant: a duration is never negative.
+	// Equivalent mutant: a duration is never negative, so <= 0 is == 0.
 	if d <= 0 { //gooze:ignore comparison
 		return 0
 	}
