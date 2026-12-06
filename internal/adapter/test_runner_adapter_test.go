@@ -22,7 +22,7 @@ func TestLocalTestRunnerAdapter_RunGoTest_Success(t *testing.T) {
 	adapter := NewLocalTestRunnerAdapter()
 
 	// Use the basic example module and run its tests via ./...
-	workDir := filepath.Join("..", "..", "examples", "basic")
+	workDir := filepath.Join("..", "..", "testdata", "examples", "basic")
 	testTarget := "./..."
 
 	out, err := adapter.RunGoTest(context.Background(), workDir, testTarget, "")
@@ -40,7 +40,7 @@ func TestLocalTestRunnerAdapter_RunGoTest_Failure(t *testing.T) {
 	adapter := NewLocalTestRunnerAdapter()
 
 	// Same example module, but point go test at a non-existent package.
-	workDir := filepath.Join("..", "..", "examples", "basic")
+	workDir := filepath.Join("..", "..", "testdata", "examples", "basic")
 	testTarget := filepath.Join(workDir, "does_not_exist", "missing_test.go")
 
 	out, err := adapter.RunGoTest(context.Background(), workDir, testTarget, "")
@@ -188,7 +188,7 @@ func TestLocalTestRunnerAdapter_RunGoTest_PassLeavesNothingInGOTMPDIR(t *testing
 	goTmp := t.TempDir()
 	t.Setenv("GOTMPDIR", goTmp)
 
-	out, err := NewLocalTestRunnerAdapter().RunGoTest(context.Background(), filepath.Join("..", "..", "examples", "basic"), "./...", "")
+	out, err := NewLocalTestRunnerAdapter().RunGoTest(context.Background(), filepath.Join("..", "..", "testdata", "examples", "basic"), "./...", "")
 	require.NoError(t, err, out)
 
 	entries, err := os.ReadDir(goTmp)

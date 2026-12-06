@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -541,7 +544,7 @@ func examplePath(t *testing.T, elem ...string) string {
 	require.NoError(t, err)
 
 	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
-	parts := append([]string{repoRoot, "examples"}, elem...)
+	parts := append([]string{repoRoot, "testdata", "examples"}, elem...)
 
 	return filepath.Join(parts...)
 }
@@ -596,10 +599,8 @@ func TestLocalSourceFSAdapter_Stream(t *testing.T) {
 
 		sourceCh, errc := adapter.Stream(ctx, []m.Path{m.Path(root)})
 
-		for range sourceCh { //nolint:revive // draining the (possibly empty) stream
-		}
-
-		require.ErrorIs(t, <-errc, context.Canceled)
+		_, err := drainStream(t, sourceCh, errc)
+		require.ErrorIs(t, err, context.Canceled)
 	})
 }
 
@@ -695,4 +696,154 @@ func TestLocalSourceFSAdapter_Get_IgnoresNonGoFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	assert.Equal(t, "a.go", sources[0].Origin.ShortPath)
+}
+
+func TestLocalSourceFSAdapter_CopyFile(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "run.sh")
+	require.NoError(t, os.WriteFile(src, []byte("echo hi\n"), 0o600))
+
+	dst := filepath.Join(t.TempDir(), "a", "b", "run.sh")
+	require.NoError(t, NewLocalSourceFSAdapter().copyFile(src, dst, 0o755))
+
+	require.Equal(t, []byte("echo hi\n"), readFileBytes(t, dst))
+
+	info, err := os.Stat(dst)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "the copy gets the mode asked for")
+
+	sibling := filepath.Join(filepath.Dir(dst), "other.txt")
+	require.NoError(t, os.WriteFile(sibling, nil, 0o600), "the directories it makes can be written to")
+}
+
+func TestParseRootPath(t *testing.T) {
+	for in, want := range map[string]struct {
+		path      string
+		recursive bool
+	}{
+		"./...":     {".", true},
+		"./pkg/...": {"./pkg", true},
+		"./pkg":     {"./pkg", false},
+		"...":       {"...", false},
+		"/...":      {"", true},
+		"./x-...":   {"./x-...", false},
+	} {
+		path, recursive := parseRootPath(in)
+		assert.Equal(t, want.path, path, in)
+		assert.Equal(t, want.recursive, recursive, in)
+	}
+}
+
+func TestIsCandidateSourcePath(t *testing.T) {
+	assert.True(t, isCandidateSourcePath("pkg/a.go", nil))
+	assert.False(t, isCandidateSourcePath("pkg/README.md", nil), "not Go")
+	assert.False(t, isCandidateSourcePath("pkg/a.c", nil), "not Go")
+	assert.False(t, isCandidateSourcePath("pkg/a.go", []*regexp.Regexp{regexp.MustCompile(`^pkg/`)}), "ignored")
+}
+
+func TestRelativeToCwd(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	rel, ok := relativeToCwd(filepath.Join(dir, "pkg", "a.go"))
+	assert.True(t, ok)
+	assert.Equal(t, "pkg/a.go", rel)
+
+	_, ok = relativeToCwd(filepath.Join(filepath.Dir(dir), "elsewhere.go"))
+	assert.False(t, ok, "outside the working directory")
+
+	if runtime.GOOS == "windows" {
+		t.Skip("a working directory can't be removed on Windows")
+	}
+
+	gone := filepath.Join(dir, "gone")
+	require.NoError(t, os.Mkdir(gone, 0o750))
+	t.Chdir(gone)
+	require.NoError(t, os.Remove(gone))
+
+	_, ok = relativeToCwd("a.go")
+	assert.False(t, ok, "no working directory to be relative to")
+}
+
+func TestLocalSourceFSAdapter_Stream_ReportsTheErrorAfterTheSources(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	sources, errc := NewLocalSourceFSAdapter().Stream(context.Background(), []m.Path{"./..."}, "[")
+
+	_, err := drainStream(t, sources, errc)
+	require.Error(t, err, "the bad pattern")
+}
+
+// drainStream reads every source of a Stream, then its error, and fails the
+// test when they don't end within 10 seconds.
+func drainStream(t *testing.T, sources <-chan rpt.Source, errc <-chan error) ([]rpt.Source, error) {
+	t.Helper()
+
+	type result struct {
+		sources []rpt.Source
+		err     error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		var got []rpt.Source
+		for source := range sources {
+			got = append(got, source)
+		}
+
+		done <- result{got, <-errc}
+	}()
+
+	select {
+	case r := <-done:
+		return r.sources, r.err
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream never ends: its error waits for a reader")
+
+		return nil, nil
+	}
+}
+
+func TestLocalSourceFSAdapter_Get_NoRoots(t *testing.T) {
+	sources, err := NewLocalSourceFSAdapter().Get(context.Background(), nil, "[")
+	require.NoError(t, err, "nothing to scan, so no pattern is read")
+	assert.Empty(t, sources)
+}
+
+func TestLocalSourceFSAdapter_Get_ScansDirsNamedAfterSkippedOnes(t *testing.T) {
+	root := t.TempDir()
+	writeNestedFile(t, filepath.Join(root, "go.mod"), "module example\n")
+	writeNestedFile(t, filepath.Join(root, "web", "a.go"), "package web\n")
+	writeNestedFile(t, filepath.Join(root, "vendor", "v.go"), "package v\n")
+	t.Chdir(root)
+
+	sources, err := NewLocalSourceFSAdapter().Get(context.Background(), []m.Path{"./..."}, "")
+	require.NoError(t, err)
+	require.Len(t, sources, 1, "web sorts after vendor and testdata but isn't skipped; an empty pattern ignores nothing")
+	assert.Equal(t, "web/a.go", sources[0].Origin.ShortPath)
+}
+
+func TestLocalSourceFSAdapter_DetectTestFile_OnlyForGoSources(t *testing.T) {
+	dir := t.TempDir()
+	writeNestedFile(t, filepath.Join(dir, "x_test.go"), "package p\n")
+
+	for _, name := range []string{"a.c", "a.md"} {
+		testPath, err := NewLocalSourceFSAdapter().DetectTestFile(context.Background(), m.Path(filepath.Join(dir, name)))
+		require.NoError(t, err)
+		assert.Empty(t, testPath, name)
+	}
+}
+
+func TestLocalSourceFSAdapter_CopyDir_SkipsGitAndNodeModules(t *testing.T) {
+	src := t.TempDir()
+	writeNestedFile(t, filepath.Join(src, ".git", "HEAD"), "ref\n")
+	writeNestedFile(t, filepath.Join(src, "node_modules", "x.js"), "x\n")
+	writeNestedFile(t, filepath.Join(src, ".cache", "c"), "c\n")
+
+	dst := filepath.Join(t.TempDir(), "copy")
+	require.NoError(t, NewLocalSourceFSAdapter().CopyDir(context.Background(), m.Path(src), m.Path(dst)))
+
+	assert.NoDirExists(t, filepath.Join(dst, ".git"))
+	assert.NoDirExists(t, filepath.Join(dst, "node_modules"))
+	assert.FileExists(t, filepath.Join(dst, ".cache", "c"), ".cache sorts ahead of .git and is copied")
 }

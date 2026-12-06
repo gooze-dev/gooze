@@ -132,10 +132,10 @@ var goFileName = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*\.go$`)
 // unpairedTests are older test files without a source file of their name.
 // Move their tests to the paired file and drop them from here; add none.
 var unpairedTests = []string{
-	"cmd/config_logging_test.go",
-	"cmd/enum_bounds_test.go",
-	"cmd/report_view_test.go",
-	"cmd/shard_fuzz_test.go",
+	"internal/controller/cli/config_logging_test.go",
+	"internal/controller/cli/enum_bounds_test.go",
+	"internal/controller/cli/report_view_test.go",
+	"internal/controller/cli/shard_fuzz_test.go",
 	"internal/adapter/source_fs_build_test.go",
 	"internal/adapter/source_fs_diff_scope_test.go",
 	"internal/adapter/source_fs_test_hash_test.go",
@@ -233,18 +233,25 @@ func TestFileLayoutProblems(t *testing.T) {
 func TestFileLayout(t *testing.T) {
 	var files []string
 
-	err := filepath.WalkDir(".", func(file string, d fs.DirEntry, err error) error {
+	root := "."
+
+	err := filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 
 		name := d.Name()
-		if d.IsDir() && file != "." && (name == "testdata" || name == "examples" || name == "vendor" || strings.HasPrefix(name, ".")) {
+		if d.IsDir() && file != root && (name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".")) {
 			return fs.SkipDir
 		}
 
 		if !d.IsDir() && strings.HasSuffix(name, ".go") {
-			files = append(files, filepath.ToSlash(file))
+			rel, err := filepath.Rel(root, file)
+			if err != nil {
+				return err
+			}
+
+			files = append(files, filepath.ToSlash(rel))
 		}
 
 		return nil
@@ -255,5 +262,13 @@ func TestFileLayout(t *testing.T) {
 
 	for _, problem := range fileLayoutProblems(files, unpairedTests) {
 		t.Error(problem)
+	}
+}
+
+func TestWire(t *testing.T) {
+	deps := wire(nil)
+
+	if deps.Workflow == nil || deps.Publisher == nil || deps.ReleaseChecker == nil || deps.GoFlags == nil || deps.ServeCacheProg == nil {
+		t.Fatalf("wire leaves a dependency out: %+v", deps)
 	}
 }

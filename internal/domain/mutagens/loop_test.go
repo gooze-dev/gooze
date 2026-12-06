@@ -86,7 +86,7 @@ func TestGenerateLoopMutations_RangeLoopBodyRemoval(t *testing.T) {
 }
 
 func TestGenerateLoopMutations_BreakRemoval(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "..", "examples", "loops", "main.go")
+	examplePath := filepath.Join("..", "..", "..", "testdata", "examples", "loops", "main.go")
 	content, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("failed to read example file: %v", err)
@@ -127,7 +127,7 @@ func TestGenerateLoopMutations_BreakRemoval(t *testing.T) {
 }
 
 func TestGenerateLoopMutations_ContinueRemoval(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "..", "examples", "loops", "main.go")
+	examplePath := filepath.Join("..", "..", "..", "testdata", "examples", "loops", "main.go")
 	content, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("failed to read example file: %v", err)
@@ -265,7 +265,7 @@ func nested(n int) int {
 }
 
 func TestGenerateLoopMutations_RecursiveCallRemoval(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "..", "examples", "loops", "main.go")
+	examplePath := filepath.Join("..", "..", "..", "testdata", "examples", "loops", "main.go")
 	content, err := os.ReadFile(examplePath)
 	if err != nil {
 		t.Fatalf("failed to read example file: %v", err)
