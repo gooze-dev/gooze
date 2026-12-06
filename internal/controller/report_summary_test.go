@@ -511,7 +511,7 @@ func TestRenderReportSummary_PseudoTested(t *testing.T) {
 		t.Fatalf("output missing %q\noutput:\n%s", want, output)
 	}
 
-	if strings.Index(output, "Pseudo-tested") > strings.Index(output, "Survived") && strings.Contains(output, "Survived") {
+	if strings.Index(output, "Pseudo-tested") > strings.Index(output, "Survivors (") {
 		t.Fatalf("pseudo-tested functions come ahead of single survivors\noutput:\n%s", output)
 	}
 

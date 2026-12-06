@@ -280,7 +280,7 @@ func TestWorkflow_View_WritesEveryFormatFromOneLoad(t *testing.T) {
 
 	reporter := domainmocks.NewMockReporter(t)
 	reporter.EXPECT().DisplayReportSummary(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, s domain.ReportSummary) { shown = s }).Once()
+		Run(func(_ context.Context, s domain.ReportSummary) { shown = s }).Twice()
 	reporter.EXPECT().WriteReportSummary(mock.Anything, &text, mock.Anything).
 		Run(func(_ context.Context, _ io.Writer, s domain.ReportSummary) { written = s }).Return(nil).Once()
 
@@ -433,11 +433,14 @@ func TestWorkflow_View_NamesPseudoTestedFunctions(t *testing.T) {
 
 	reporter := domainmocks.NewMockReporter(t)
 	reporter.EXPECT().DisplayReportSummary(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, s domain.ReportSummary) { shown = s }).Once()
+		Run(func(_ context.Context, s domain.ReportSummary) { shown = s }).Twice()
 
 	mutagen := domain.NewMutagen(adapter.NewLocalGoFileAdapter(), adapter.NewLocalSourceFSAdapter(), adapter.NewUnifiedDiffer())
 	wf := domain.NewWorkflow(nil, adapter.NewReportStore(), reporter, nil, mutagen)
 	require.NoError(t, wf.View(context.Background(), domain.ViewArgs{Reports: m.Path(reports)}))
 
 	assert.Equal(t, []domain.PseudoTested{{Path: "a.go", Line: 3, Function: "Add", Mutants: 1}}, shown.PseudoTested)
+
+	require.NoError(t, wf.View(context.Background(), domain.ViewArgs{Reports: m.Path(reports), Summary: true}))
+	assert.Equal(t, []domain.PseudoTested{{Path: "a.go", Line: 3, Mutants: 1}}, shown.PseudoTested, "a brief view reads no source for names it doesn't show")
 }
