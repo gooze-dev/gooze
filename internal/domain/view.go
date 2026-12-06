@@ -49,6 +49,9 @@ type ReportSummary struct {
 	// Slowest are the mutants whose tests took the longest, slowest first,
 	// when the view asks for them (--slowest).
 	Slowest []SlowMutant
+	// Stats are the statistics per package and function, when the view asks
+	// for them (--stats); else nil.
+	Stats *ReportStats
 }
 
 // SlowMutant is a mutant and how long its tests took.
@@ -126,7 +129,7 @@ func (w *workflow) showScope(ctx context.Context, args ViewArgs) (MutationScore,
 		return MutationScore{}, nil, fmt.Errorf("load the partial run: %w", err)
 	}
 
-	summary, err := summarizeScope(reports, args, selection)
+	summary, err := summarizeScope(reports, args, selection, w.funcCache(ctx, args.Stats))
 	if err != nil {
 		return MutationScore{}, nil, err
 	}
@@ -151,8 +154,8 @@ func (w *workflow) showScope(ctx context.Context, args ViewArgs) (MutationScore,
 // summarizeScope summarizes the reports of a scope: per file, with the
 // changed lines named in the score of a --diff run's reports, survivors per
 // line when asked for, and a hint when there are none.
-func summarizeScope(reports pkg.FileSpill[m.Report], args ViewArgs, selection rpt.Selection) (ReportSummary, error) {
-	summary, err := summarizeView(reports, args.Paths, args.Slowest)
+func summarizeScope(reports pkg.FileSpill[m.Report], args ViewArgs, selection rpt.Selection, funcs *funcCache) (ReportSummary, error) {
+	summary, err := summarizeView(reports, args.Paths, args.Slowest, funcs)
 	if err != nil {
 		return ReportSummary{}, fmt.Errorf("summarize reports: %w", err)
 	}
@@ -314,36 +317,12 @@ func noReportsError(dir m.Path) error {
 
 // summarizeView counts the results of the reports matching paths per file and
 // collects their survivors and the slowest mutants, at most slowest of them.
-func summarizeView(reports pkg.FileSpill[m.Report], paths []m.Path, slowest int) (ReportSummary, error) {
-	files := map[string]*FileSummary{}
-
-	var summary ReportSummary
+func summarizeView(reports pkg.FileSpill[m.Report], paths []m.Path, slowest int, funcs *funcCache) (ReportSummary, error) {
+	view := viewTally{files: map[string]*FileSummary{}, slowest: slowest, funcs: funcs}
 
 	err := reports.Range(func(_ uint64, report m.Report) error {
-		if !matchesPaths(report.Source, paths) {
-			return nil
-		}
-
-		key := report.Source.Key()
-
-		file, ok := files[key]
-		if !ok {
-			file = &FileSummary{Path: key}
-			files[key] = file
-		}
-
-		counts := summarizeReport(report)
-		file.Merge(counts)
-		summary.Score.Merge(counts)
-
-		change := firstChange(report)
-		survivors, buildErrors := reportFailures(report, change)
-		summary.Survivors = append(summary.Survivors, survivors...)
-		summary.BuildErrors = append(summary.BuildErrors, buildErrors...)
-
-		// A killed mutant's report holds no diff; older reports no line.
-		for _, mutant := range timedMutants(report, cmp.Or(report.Line, change.Line)) {
-			summary.Slowest = keepSlowest(summary.Slowest, mutant, slowest)
+		if matchesPaths(report.Source, paths) {
+			view.add(report)
 		}
 
 		return nil
@@ -352,8 +331,10 @@ func summarizeView(reports pkg.FileSpill[m.Report], paths []m.Path, slowest int)
 		return ReportSummary{}, err
 	}
 
-	for _, key := range slices.Sorted(maps.Keys(files)) {
-		summary.Files = append(summary.Files, *files[key])
+	summary := view.summary
+
+	for _, key := range slices.Sorted(maps.Keys(view.files)) {
+		summary.Files = append(summary.Files, *view.files[key])
 	}
 
 	summary.Score.Files = summary.Files
@@ -361,7 +342,51 @@ func summarizeView(reports pkg.FileSpill[m.Report], paths []m.Path, slowest int)
 	sortByLocation(summary.Survivors)
 	sortByLocation(summary.BuildErrors)
 
+	if funcs != nil {
+		summary.Stats = view.stats.stats(weakestFunctions)
+	}
+
 	return summary, nil
+}
+
+// viewTally collects a view's summary report by report.
+type viewTally struct {
+	summary ReportSummary
+	files   map[string]*FileSummary
+	stats   statsTally
+	slowest int
+	funcs   *funcCache // nil: no --stats
+}
+
+// add counts report in its file, the score, the failures, the slowest
+// mutants and, with --stats, its package and function.
+func (v *viewTally) add(report m.Report) {
+	key := report.Source.Key()
+
+	file, ok := v.files[key]
+	if !ok {
+		file = &FileSummary{Path: key}
+		v.files[key] = file
+	}
+
+	counts := summarizeReport(report)
+	file.Merge(counts)
+	v.summary.Score.Merge(counts)
+
+	change := firstChange(report)
+	survivors, buildErrors := reportFailures(report, change)
+	v.summary.Survivors = append(v.summary.Survivors, survivors...)
+	v.summary.BuildErrors = append(v.summary.BuildErrors, buildErrors...)
+
+	// A killed mutant's report holds no diff; older reports no line.
+	line := cmp.Or(report.Line, change.Line)
+	for _, mutant := range timedMutants(report, line) {
+		v.summary.Slowest = keepSlowest(v.summary.Slowest, mutant, v.slowest)
+	}
+
+	if v.funcs != nil {
+		v.stats.add(key, v.funcs.name(report.Source, line), counts)
+	}
 }
 
 // writeViews writes summary to each of args.Writes.

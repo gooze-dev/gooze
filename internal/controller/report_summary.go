@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ func renderReportSummary(summary domain.ReportSummary) string {
 
 	if summary.Brief {
 		writeSlowest(&out, summary, section)
+		writeStats(&out, summary, section)
 
 		return writeScore(&out, summary)
 	}
@@ -58,6 +60,7 @@ func renderReportSummary(summary domain.ReportSummary) string {
 	}
 
 	writeSlowest(&out, summary, section)
+	writeStats(&out, summary, section)
 
 	return writeScore(&out, summary)
 }
@@ -309,4 +312,59 @@ func commonTokens(lines [][]string, limit int, index func(line []string, step in
 	}
 
 	return limit
+}
+
+// writeStats lists the statistics per package and the weakest functions,
+// when the view asked for them.
+func writeStats(out *strings.Builder, summary domain.ReportSummary, section logSection) {
+	if summary.Stats == nil {
+		return
+	}
+
+	out.WriteString("\n")
+	section.list("stats", "Statistics per package:", func() { out.WriteString(renderPackageStats(summary.Stats.Packages)) })
+
+	// Equivalent mutant: a length is never negative.
+	if len(summary.Stats.Weakest) == 0 { //gooze:ignore comparison
+		return
+	}
+
+	out.WriteString("\n")
+	section.list("weakest", fmt.Sprintf("Weakest functions (%d):", len(summary.Stats.Weakest)), func() {
+		for _, function := range summary.Stats.Weakest {
+			fmt.Fprintf(out, "%s %s: %.2f%% (%d of %d against the score)\n", function.Path, function.Name, function.Score()*100,
+				function.Against(), function.Scored())
+		}
+	})
+}
+
+// renderPackageStats renders the table of the statistics per package.
+func renderPackageStats(packages []domain.PackageStats) string {
+	var buf bytes.Buffer
+
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRendition(tw.Rendition{
+			Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
+		}),
+		tablewriter.WithAlignment(tw.Alignment{tw.AlignLeft, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight}),
+	)
+	table.Header("Package", "Files", "Functions", "Mutations", "Score", "Median function", "Min function")
+
+	for _, pkg := range packages {
+		median, lowest := "-", "-"
+		if pkg.Scored {
+			median, lowest = fmt.Sprintf("%.2f%%", pkg.MedianScore*100), fmt.Sprintf("%.2f%%", pkg.MinScore*100)
+		}
+
+		row := []string{pkg.Package, strconv.Itoa(pkg.Files), strconv.Itoa(pkg.Functions), strconv.Itoa(pkg.Total), fmt.Sprintf("%.2f%%", pkg.Score()*100), median, lowest}
+		if err := table.Append(row); err != nil {
+			return fmt.Sprintf("failed to render statistics: %v\n", err)
+		}
+	}
+
+	if err := table.Render(); err != nil {
+		return fmt.Sprintf("failed to render statistics: %v\n", err)
+	}
+
+	return buf.String()
 }

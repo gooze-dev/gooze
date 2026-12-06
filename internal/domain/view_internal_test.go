@@ -111,7 +111,7 @@ func TestSummarizeView_Slowest(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("lists the slowest first, ties by place, mutagen and id", func(t *testing.T) {
-		summary, err := summarizeView(reports, nil, 4)
+		summary, err := summarizeView(reports, nil, 4, nil)
 		require.NoError(t, err)
 
 		assert.Equal(t, []SlowMutant{
@@ -123,7 +123,7 @@ func TestSummarizeView_Slowest(t *testing.T) {
 	})
 
 	t.Run("keeps a mutant no test ran out", func(t *testing.T) {
-		summary, err := summarizeView(reports, nil, 9)
+		summary, err := summarizeView(reports, nil, 9, nil)
 		require.NoError(t, err)
 
 		assert.Len(t, summary.Slowest, 5)
@@ -131,7 +131,7 @@ func TestSummarizeView_Slowest(t *testing.T) {
 	})
 
 	t.Run("lists one", func(t *testing.T) {
-		summary, err := summarizeView(reports, nil, 1)
+		summary, err := summarizeView(reports, nil, 1, nil)
 		require.NoError(t, err)
 
 		assert.Equal(t, "1", summary.Slowest[0].MutationID)
@@ -139,7 +139,7 @@ func TestSummarizeView_Slowest(t *testing.T) {
 	})
 
 	t.Run("collects none unasked", func(t *testing.T) {
-		summary, err := summarizeView(reports, nil, 0)
+		summary, err := summarizeView(reports, nil, 0, nil)
 		require.NoError(t, err)
 
 		assert.Empty(t, summary.Slowest)

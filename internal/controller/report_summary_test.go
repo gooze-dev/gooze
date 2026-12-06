@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -439,4 +440,59 @@ func TestRenderReportSummary_SlowestInABriefSummary(t *testing.T) {
 	if output := renderReportSummary(summary); !strings.Contains(output, want) {
 		t.Fatalf("output missing %q\noutput:\n%s", want, output)
 	}
+}
+
+func TestRenderReportSummary_Stats(t *testing.T) {
+	summary := sampleReportSummary()
+	summary.Stats = &domain.ReportStats{
+		Packages: []domain.PackageStats{
+			{Package: "./calc", Files: 2, Functions: 3, Summary: rpt.Summary{Total: 8, Killed: 6, Survived: 2}, MedianScore: 0.8, MinScore: 0.4, Scored: true},
+			{Package: "./empty", Files: 1, Summary: rpt.Summary{Total: 1, Error: 1}},
+		},
+		Weakest: []domain.FunctionStats{{Path: "calc/add.go", Name: "Add", Summary: rpt.Summary{Total: 4, Killed: 2, Survived: 1, Timeout: 1}}},
+	}
+
+	output := renderReportSummary(summary)
+
+	for _, want := range []string{
+		"\nStatistics per package:\n",
+		"PACKAGE", "FUNCTIONS", "MEDIAN FUNCTION", "MIN FUNCTION",
+		"\nWeakest functions (1):\ncalc/add.go Add: 50.00% (2 of 4 against the score)\n\nMutation score: ",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("output missing %q\noutput:\n%s", want, output)
+		}
+	}
+
+	if row := strings.Fields(lineWith(output, "./calc")); !slices.Equal(row, []string{"./calc", "│", "2", "│", "3", "│", "8", "│", "75.00%", "│", "80.00%", "│", "40.00%"}) {
+		t.Fatalf("calc row = %q", row)
+	}
+
+	if row := lineWith(output, "./empty"); !strings.Contains(row, " - ") {
+		t.Fatalf("a package without scored functions shows -\nrow: %q", row)
+	}
+
+	summary.Brief = true
+	if output := renderReportSummary(summary); !strings.Contains(output, "Weakest functions (1):") {
+		t.Fatalf("--summary keeps the statistics\noutput:\n%s", output)
+	}
+
+	summary.Stats.Weakest = nil
+	if output := renderReportSummary(summary); strings.Contains(output, "Weakest") {
+		t.Fatalf("no weak function, no list\noutput:\n%s", output)
+	}
+
+	if output := renderReportSummary(sampleReportSummary()); strings.Contains(output, "Statistics") {
+		t.Fatalf("no statistics asked for, no section\noutput:\n%s", output)
+	}
+}
+
+func lineWith(output, text string) string {
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.Contains(line, text) {
+			return line
+		}
+	}
+
+	return ""
 }
