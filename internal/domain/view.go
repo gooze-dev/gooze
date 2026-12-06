@@ -52,6 +52,18 @@ type ReportSummary struct {
 	// Stats are the statistics per package and function, when the view asks
 	// for them (--stats); else nil.
 	Stats *ReportStats
+	// PseudoTested are the functions every body mutant of survived, sorted
+	// by place: tests run them, yet none notices them gutted.
+	PseudoTested []PseudoTested
+}
+
+// PseudoTested is a function every body mutant of survived. Function is its
+// name, or "" when its source can't be read.
+type PseudoTested struct {
+	Path     string
+	Line     int
+	Function string
+	Mutants  int
 }
 
 // SlowMutant is a mutant and how long its tests took.
@@ -129,7 +141,7 @@ func (w *workflow) showScope(ctx context.Context, args ViewArgs) (MutationScore,
 		return MutationScore{}, nil, fmt.Errorf("load the partial run: %w", err)
 	}
 
-	summary, err := summarizeScope(reports, args, selection, w.funcCache(ctx, args.Stats))
+	summary, err := summarizeScope(reports, args, selection, w.funcCache(ctx, args.Stats), w.funcCache(ctx, true))
 	if err != nil {
 		return MutationScore{}, nil, err
 	}
@@ -154,8 +166,8 @@ func (w *workflow) showScope(ctx context.Context, args ViewArgs) (MutationScore,
 // summarizeScope summarizes the reports of a scope: per file, with the
 // changed lines named in the score of a --diff run's reports, survivors per
 // line when asked for, and a hint when there are none.
-func summarizeScope(reports pkg.FileSpill[m.Report], args ViewArgs, selection rpt.Selection, funcs *funcCache) (ReportSummary, error) {
-	summary, err := summarizeView(reports, summaryOptions{paths: args.Paths, slowest: args.Slowest, funcs: funcs, timeoutsKilled: args.Thresholds.TimeoutsKilled})
+func summarizeScope(reports pkg.FileSpill[m.Report], args ViewArgs, selection rpt.Selection, funcs, names *funcCache) (ReportSummary, error) {
+	summary, err := summarizeView(reports, summaryOptions{paths: args.Paths, slowest: args.Slowest, funcs: funcs, names: names, timeoutsKilled: args.Thresholds.TimeoutsKilled})
 	if err != nil {
 		return ReportSummary{}, fmt.Errorf("summarize reports: %w", err)
 	}
@@ -320,6 +332,7 @@ type summaryOptions struct {
 	paths   []m.Path   // the reports to count, all when empty
 	slowest int        // how many slowest mutants to list
 	funcs   *funcCache // names functions for --stats; nil without
+	names   *funcCache // names pseudo-tested functions; nil leaves them unnamed
 	// timeoutsKilled counts timed-out mutations as killed in the statistics,
 	// as threshold.timeouts: killed does in the score.
 	timeoutsKilled bool
@@ -328,7 +341,7 @@ type summaryOptions struct {
 // summarizeView counts the results of the reports matching opts.paths per
 // file and collects their survivors, the slowest mutants and the statistics.
 func summarizeView(reports pkg.FileSpill[m.Report], opts summaryOptions) (ReportSummary, error) {
-	view := viewTally{files: map[string]*FileSummary{}, slowest: opts.slowest, funcs: opts.funcs, timeoutsKilled: opts.timeoutsKilled}
+	view := viewTally{files: map[string]*FileSummary{}, slowest: opts.slowest, funcs: opts.funcs, timeoutsKilled: opts.timeoutsKilled, bodies: map[bodyKey]*bodyTally{}}
 
 	err := reports.Range(func(_ uint64, report m.Report) error {
 		if matchesPaths(report.Source, opts.paths) {
@@ -352,6 +365,8 @@ func summarizeView(reports pkg.FileSpill[m.Report], opts summaryOptions) (Report
 	sortByLocation(summary.Survivors)
 	sortByLocation(summary.BuildErrors)
 
+	summary.PseudoTested = view.pseudoTested(opts.names)
+
 	if opts.funcs != nil {
 		summary.Stats = view.stats.stats(weakestFunctions)
 	}
@@ -368,6 +383,20 @@ type viewTally struct {
 	funcs   *funcCache // nil: no --stats
 	// timeoutsKilled counts timed-out mutations as killed in the statistics.
 	timeoutsKilled bool
+	// bodies counts the body mutants of each function, by its place.
+	bodies map[bodyKey]*bodyTally
+}
+
+// bodyKey places a function's body mutants: their file and line.
+type bodyKey struct {
+	path string
+	line int
+}
+
+// bodyTally counts a function's body mutants and those that survived.
+type bodyTally struct {
+	source          rpt.Source
+	total, survived int
 }
 
 // add counts report in its file, the score, the failures, the slowest
@@ -400,6 +429,56 @@ func (v *viewTally) add(report m.Report) {
 		counts.TimeoutsKilled = v.timeoutsKilled
 		v.stats.add(key, v.funcs.name(report.Source, line), counts)
 	}
+
+	v.addBodies(report, key, line)
+}
+
+// addBodies counts the body mutants of report, placed at line of key.
+func (v *viewTally) addBodies(report m.Report, key string, line int) {
+	outcomes := report.Result[mgen.Body]
+	if len(outcomes) == 0 {
+		return
+	}
+
+	tally, ok := v.bodies[bodyKey{key, line}]
+	if !ok {
+		tally = &bodyTally{source: report.Source}
+		v.bodies[bodyKey{key, line}] = tally
+	}
+
+	for _, outcome := range outcomes {
+		tally.total++
+
+		if outcome.Status == rpt.Survived {
+			tally.survived++
+		}
+	}
+}
+
+// pseudoTested returns the functions every body mutant of survived, named
+// by names when it isn't nil, sorted by place.
+func (v *viewTally) pseudoTested(names *funcCache) []PseudoTested {
+	var functions []PseudoTested
+
+	for key, tally := range v.bodies {
+		// Equivalent mutant: survivors are among the mutants, so < is !=.
+		if tally.survived < tally.total { //gooze:ignore comparison
+			continue
+		}
+
+		function := PseudoTested{Path: key.path, Line: key.line, Mutants: tally.total}
+		if names != nil {
+			function.Function = names.name(tally.source, key.line)
+		}
+
+		functions = append(functions, function)
+	}
+
+	slices.SortFunc(functions, func(a, b PseudoTested) int {
+		return cmp.Or(strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line))
+	})
+
+	return functions
 }
 
 // writeViews writes summary to each of args.Writes.

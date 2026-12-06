@@ -3,6 +3,7 @@ package domain_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -416,4 +417,27 @@ func TestWorkflow_View_EquivalentMutantsAreNoSurvivors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "gooze_mutants_total 1\n")
 	assert.Contains(t, out, "gooze_mutants_equivalent 1\n")
+}
+
+func TestWorkflow_View_NamesPseudoTestedFunctions(t *testing.T) {
+	dir := t.TempDir()
+	src := []byte("package p\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n")
+	path := filepath.Join(dir, "a.go")
+	require.NoError(t, os.WriteFile(path, src, 0o600))
+
+	source := rpt.Source{Origin: &rpt.File{ShortPath: "a.go", FullPath: path, Hash: fmt.Sprintf("%x", sha256.Sum256(src))}}
+	reports := filepath.Join(dir, "reports")
+	writeReports(t, reports, m.Report{Source: source, Line: 3, Result: m.Result{mgen.Body: {{MutationID: "1", Status: rpt.Survived}}}})
+
+	var shown domain.ReportSummary
+
+	reporter := domainmocks.NewMockReporter(t)
+	reporter.EXPECT().DisplayReportSummary(mock.Anything, mock.Anything).
+		Run(func(_ context.Context, s domain.ReportSummary) { shown = s }).Once()
+
+	mutagen := domain.NewMutagen(adapter.NewLocalGoFileAdapter(), adapter.NewLocalSourceFSAdapter(), adapter.NewUnifiedDiffer())
+	wf := domain.NewWorkflow(nil, adapter.NewReportStore(), reporter, nil, mutagen)
+	require.NoError(t, wf.View(context.Background(), domain.ViewArgs{Reports: m.Path(reports)}))
+
+	assert.Equal(t, []domain.PseudoTested{{Path: "a.go", Line: 3, Function: "Add", Mutants: 1}}, shown.PseudoTested)
 }

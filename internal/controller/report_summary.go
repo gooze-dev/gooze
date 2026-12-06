@@ -47,6 +47,7 @@ func renderReportSummary(summary domain.ReportSummary) string {
 
 	out.WriteString("\n")
 
+	writePseudoTested(&out, summary, section)
 	writeSurvivors(&out, summary, section)
 
 	if len(summary.BuildErrors) > 0 {
@@ -367,4 +368,31 @@ func renderPackageStats(packages []domain.PackageStats) string {
 	}
 
 	return buf.String()
+}
+
+// writePseudoTested lists the functions every body mutant of survived, ahead
+// of the single survivors.
+func writePseudoTested(out *strings.Builder, summary domain.ReportSummary, section logSection) {
+	if len(summary.PseudoTested) == 0 {
+		return
+	}
+
+	section.list("pseudo_tested", fmt.Sprintf("Pseudo-tested functions (%d): every body mutant survived", len(summary.PseudoTested)), func() {
+		for _, function := range summary.PseudoTested {
+			name := ""
+			if function.Function != "" {
+				name = " " + function.Function
+			}
+
+			noun := "mutants"
+			// Equivalent mutant: a function has a body mutant at least.
+			if function.Mutants == 1 { //gooze:ignore comparison
+				noun = "mutant"
+			}
+
+			fmt.Fprintf(out, "%s:%d%s (%d %s)\n", function.Path, function.Line, name, function.Mutants, noun)
+		}
+	})
+
+	out.WriteString("\n")
 }
