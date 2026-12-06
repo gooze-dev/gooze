@@ -56,6 +56,7 @@ func TestConfigDefaults(t *testing.T) {
 		"run.flaky":                      "fail",
 		"run.test_selection":             "package",
 		"run.timeout_retries":            0,
+		"run.timeout_factor":             5,
 		"run.test_flags":                 []string{},
 		"mutagen.comparison.enum_bounds": false,
 		"mutagen.comparison.subsumption": true,
