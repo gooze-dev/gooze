@@ -174,6 +174,10 @@ func testRunFields() []Field {
 			Doc: "Derives each package's mutant timeout from how long its tests take without any mutation: this many times as long, at least 30 seconds and at most run.mutation_timeout, so a mutant that loops forever stops early in a fast suite. With run.baseline_runs above 1 the slowest run counts. 0, the default, uses run.mutation_timeout for every mutant. The baseline doesn't rebuild a package the build cache holds, while each mutant does, so leave room for the build: 10 or more with -race, cgo or large packages, and more with a high run.parallel. A mutant that times out is stored like any result.",
 		},
 		{
+			Name: "diff_coverage", Kind: KindBool, Default: true,
+			Doc: "In a --diff run, run each package's tests once with a coverage profile and report mutants on lines no test runs as not covered without testing them. Code a test runs only in a binary it builds isn't seen; the deep-copy workspace and run.test_selection: covering don't use it.",
+		},
+		{
 			Name: "timeout_retries", Kind: KindInt, Default: 0, Min: new(0),
 			Doc: "How many times a mutant that timed out is tested again before it counts as a timeout: a slow machine or a flaky test can time out once, a mutant that loops forever every time. Only a passed deadline is retried, not a memory or disk limit; each retry costs up to a mutation timeout, counted in the run's time in timeouts.",
 		},

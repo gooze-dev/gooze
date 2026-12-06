@@ -25,6 +25,7 @@ const (
 	KeyRunTestSelection             = "run.test_selection"
 	KeyRunTimeoutRetries            = "run.timeout_retries"
 	KeyRunTimeoutFactor             = "run.timeout_factor"
+	KeyRunDiffCoverage              = "run.diff_coverage"
 	KeyRunTestFlags                 = "run.test_flags"
 	KeyMutagenComparisonEnumBounds  = "mutagen.comparison.enum_bounds"
 	KeyMutagenComparisonSubsumption = "mutagen.comparison.subsumption"

@@ -1219,3 +1219,26 @@ func TestRunCmd_TimeoutFactor(t *testing.T) {
 
 	require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "./..."))
 }
+
+func TestRunCmd_DiffCoverage(t *testing.T) {
+	for _, tt := range []struct {
+		env  string
+		want bool
+	}{
+		{want: true},
+		{env: "false", want: false},
+	} {
+		t.Run(fmt.Sprint(tt.want), func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("GOOZE_RUN_DIFF_COVERAGE", tt.env)
+			}
+
+			mockWorkflow := domainmocks.NewMockWorkflow(t)
+			mockWorkflow.On("Test", mock.Anything, mock.MatchedBy(func(args domain.TestArgs) bool {
+				return args.DiffCoverage == tt.want
+			})).Return(nil)
+
+			require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "./..."))
+		})
+	}
+}

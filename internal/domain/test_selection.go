@@ -81,9 +81,10 @@ func (c *TestCoverage) At(file string, line, column int) ([]string, bool) {
 
 // TestCoverageMapper is a TestRunnerAdapter that can tell which tests of
 // testFile's package cover which lines, by running each test on its own with
-// a coverage profile.
+// a coverage profile, or, without perTest, which lines any test covers, by
+// running them all once.
 type TestCoverageMapper interface {
-	TestCoverage(ctx context.Context, workDir, testFile string) (*TestCoverage, error)
+	TestCoverage(ctx context.Context, workDir, testFile string, perTest bool) (*TestCoverage, error)
 }
 
 // TestSelectingRunner is a MutantTestRunner that can run only some tests of
@@ -111,12 +112,12 @@ func selectedTests(ctx context.Context) []string {
 // package cover which lines.
 type TestCoverageReader interface {
 	// TestCoverage returns the coverage of the tests of mutation's package,
-	// or nil when its test runner can't tell.
-	TestCoverage(ctx context.Context, mutation m.Mutation) (*TestCoverage, error)
+	// per test or of them all, or nil when its test runner can't tell.
+	TestCoverage(ctx context.Context, mutation m.Mutation, perTest bool) (*TestCoverage, error)
 }
 
 // TestCoverage maps the tests of mutation's package in the workspace's copy.
-func (ws *workspace) TestCoverage(ctx context.Context, mutation m.Mutation) (*TestCoverage, error) {
+func (ws *workspace) TestCoverage(ctx context.Context, mutation m.Mutation, perTest bool) (*TestCoverage, error) {
 	mapper, ok := ws.testAdapter.(TestCoverageMapper)
 	if !ok {
 		return nil, nil //nolint:nilnil // nil: the runner can't tell.
@@ -127,11 +128,11 @@ func (ws *workspace) TestCoverage(ctx context.Context, mutation m.Mutation) (*Te
 		return nil, err
 	}
 
-	return mapper.TestCoverage(ctx, string(ws.tmpDir), string(testPath))
+	return mapper.TestCoverage(ctx, string(ws.tmpDir), string(testPath), perTest)
 }
 
 // TestCoverage maps the tests of mutation's package in the project itself.
-func (ws *overlayWorkspace) TestCoverage(ctx context.Context, mutation m.Mutation) (*TestCoverage, error) {
+func (ws *overlayWorkspace) TestCoverage(ctx context.Context, mutation m.Mutation, perTest bool) (*TestCoverage, error) {
 	mapper, ok := ws.testAdapter.(TestCoverageMapper)
 	if !ok {
 		return nil, nil //nolint:nilnil // nil: the runner can't tell.
@@ -148,7 +149,7 @@ func (ws *overlayWorkspace) TestCoverage(ctx context.Context, mutation m.Mutatio
 		return nil, fmt.Errorf("failed to find project root: %w", err)
 	}
 
-	return mapper.TestCoverage(ctx, string(root), string(sourcePath))
+	return mapper.TestCoverage(ctx, string(root), string(sourcePath), perTest)
 }
 
 // TestSelection is which tests of its package run against a mutant
@@ -180,8 +181,10 @@ func (c *testChecks) selectTests(ctx context.Context, ws Workspace, mutation m.M
 		// No profile counts its position, as for a package-level
 		// initialiser or the expression of a case: run every test.
 		return ctx, true
-	case len(tests) > 0:
+	case len(tests) > 0 && c.covering:
 		return withSelectedTests(ctx, tests), true
+	case len(tests) > 0:
+		return ctx, true
 	default:
 		// No test runs it, unless one runs it in a binary it builds, which
 		// profiles don't see.
@@ -194,12 +197,12 @@ func (c *testChecks) selectTests(ctx context.Context, ws Workspace, mutation m.M
 func (c *testChecks) mapped(ctx context.Context, ws Workspace, mutation m.Mutation) *TestCoverage {
 	reader, ok := ws.(TestCoverageReader)
 	// A mutant without a line (0) is in no block, so it runs every test.
-	if !c.covering || !ok || mutation.Source.Origin == nil || mutation.Source.Test == nil {
+	if !c.covering && !c.uncovered || !ok || mutation.Source.Origin == nil || mutation.Source.Test == nil {
 		return nil
 	}
 
 	return c.coverageOf(filepath.Dir(mutation.Source.Origin.FullPath), func() *TestCoverage {
-		coverage, err := reader.TestCoverage(ctx, mutation)
+		coverage, err := reader.TestCoverage(ctx, mutation, c.covering)
 		if err != nil {
 			slog.Warn("Failed to map the tests of a package to what they run; running all its tests", "source", mutation.Source.Origin.ShortPath, "error", err)
 			return nil
