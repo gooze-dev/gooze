@@ -132,6 +132,7 @@ func runTestArgs(estimateArgs domain.EstimateArgs, shardIndex, totalShards int, 
 		TestSelection:      domain.TestSelection(viper.GetString(config.KeyRunTestSelection)),
 		TimeoutRetries:     configInt(config.KeyRunTimeoutRetries),
 		TimeoutFactor:      configInt(config.KeyRunTimeoutFactor),
+		DiffCoverage:       viper.GetBool(config.KeyRunDiffCoverage),
 	}
 }
 

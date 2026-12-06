@@ -55,6 +55,7 @@ func TestConfigDefaults(t *testing.T) {
 		"run.baseline_runs":              1,
 		"run.flaky":                      "fail",
 		"run.test_selection":             "package",
+		"run.diff_coverage":              true,
 		"run.timeout_retries":            0,
 		"run.timeout_factor":             0,
 		"run.test_flags":                 []string{},

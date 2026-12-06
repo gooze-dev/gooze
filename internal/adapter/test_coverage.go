@@ -21,19 +21,24 @@ var _ domain.TestSelectingRunner = (*LocalTestRunnerAdapter)(nil)
 var testName = regexp.MustCompile(`^(Test|Example|Fuzz)\S*$`)
 
 // TestCoverage lists the tests of testFile's package and runs each on its own
-// with a coverage profile, under the adapter's flags.
-func (a *LocalTestRunnerAdapter) TestCoverage(ctx context.Context, workDir, testFile string) (*domain.TestCoverage, error) {
-	out, err := a.runGoTest(ctx, workDir, testFile, "", a.skipFlags(workDir, testFile, append(cloneFlags(a.flags), "-list", ".")))
-	if err != nil {
-		return nil, fmt.Errorf("list tests: %w: %s", err, out)
-	}
-
+// with a coverage profile, under the adapter's flags; without perTest it runs
+// them all once, with one profile.
+func (a *LocalTestRunnerAdapter) TestCoverage(ctx context.Context, workDir, testFile string, perTest bool) (*domain.TestCoverage, error) {
 	dir, err := os.MkdirTemp("", "gooze-cover-")
 	if err != nil {
 		return nil, err
 	}
 
 	defer os.RemoveAll(dir) //nolint:errcheck // best effort cleanup.
+
+	if !perTest {
+		return a.packageCoverage(ctx, workDir, testFile, filepath.Join(dir, "all.out"))
+	}
+
+	out, err := a.runGoTest(ctx, workDir, testFile, "", a.skipFlags(workDir, testFile, append(cloneFlags(a.flags), "-list", ".")))
+	if err != nil {
+		return nil, fmt.Errorf("list tests: %w: %s", err, out)
+	}
 
 	coverage := domain.NewTestCoverage()
 
@@ -55,6 +60,25 @@ func (a *LocalTestRunnerAdapter) TestCoverage(ctx context.Context, workDir, test
 	}
 
 	return coverage, ctx.Err()
+}
+
+// packageCoverage runs every test of testFile's package once with a coverage
+// profile at profile, and returns its blocks under one nameless test.
+func (a *LocalTestRunnerAdapter) packageCoverage(ctx context.Context, workDir, testFile, profile string) (*domain.TestCoverage, error) {
+	flags := append(cloneFlags(a.flags), "-coverprofile="+profile)
+	if out, err := a.runGoTest(ctx, workDir, testFile, "", a.skipFlags(workDir, testFile, flags)); err != nil {
+		return nil, fmt.Errorf("coverage run: %w: %s", err, out)
+	}
+
+	data, err := os.ReadFile(profile) //nolint:gosec // a profile in the run's own temp dir.
+	if err != nil {
+		return nil, err
+	}
+
+	coverage := domain.NewTestCoverage()
+	addProfile(coverage, "", string(data))
+
+	return coverage, nil
 }
 
 // RunSelectedTests is RunMutantTest that runs only tests.

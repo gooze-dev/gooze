@@ -31,6 +31,7 @@ func TestDefaults(t *testing.T) {
 		KeyRunFlaky:                     "fail",
 		KeyRunTestSelection:             "package",
 		KeyRunTimeoutFactor:             0,
+		KeyRunDiffCoverage:              true,
 		KeyRunTimeoutRetries:            0,
 		KeyRunTestFlags:                 []string{},
 		KeyMutagenComparisonEnumBounds:  false,
@@ -88,7 +89,7 @@ func TestLookup_Object(t *testing.T) {
 		names = append(names, child.Name)
 	}
 
-	assert.Equal(t, []string{"parallel", "mutation_timeout", "mutation_memory", "mutation_disk", "coverage_profile", "coverage_conditions", "diff", "diff_tests", "mutagens", "workspace", "fail_fast", "go_cache", "go_cache_size", "go_cache_prewarm", "baseline_runs", "flaky", "test_selection", "timeout_factor", "timeout_retries", "test_flags"}, names)
+	assert.Equal(t, []string{"parallel", "mutation_timeout", "mutation_memory", "mutation_disk", "coverage_profile", "coverage_conditions", "diff", "diff_tests", "mutagens", "workspace", "fail_fast", "go_cache", "go_cache_size", "go_cache_prewarm", "baseline_runs", "flaky", "test_selection", "timeout_factor", "diff_coverage", "timeout_retries", "test_flags"}, names)
 }
 
 func TestLookup_Missing(t *testing.T) {
