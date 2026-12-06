@@ -1,6 +1,8 @@
 package model
 
 import (
+	"time"
+
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
@@ -18,6 +20,8 @@ type MutationOutcome struct {
 	KilledBy string
 	// Rule names the built-in rule that holds an equivalent mutation for one.
 	Rule string
+	// Duration is how long the mutation's tests took; 0 when none ran.
+	Duration time.Duration
 }
 
 // Report represents the result of testing a mutation source file.

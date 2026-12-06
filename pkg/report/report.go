@@ -180,6 +180,9 @@ type MutationResult struct {
 	KilledBy string `yaml:"killed_by,omitempty"`
 	// Rule names the built-in rule that holds an Equivalent mutation for one.
 	Rule string `yaml:"rule,omitempty"`
+	// DurationMS is how long the mutation's tests took, in milliseconds; 0
+	// when none ran or the report is older.
+	DurationMS int64 `yaml:"duration_ms,omitempty"`
 }
 
 // Index is the content of IndexFileName: totals per status and, per source

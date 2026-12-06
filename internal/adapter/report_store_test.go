@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1837,4 +1838,13 @@ func TestLocalReportStore_StaleCacheKeyCanceled(t *testing.T) {
 
 	_, err := NewReportStore().StaleCacheKey(ctx, m.Path(t.TempDir()))
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestEncodeResult_KeepsTheTestTime(t *testing.T) {
+	result := m.Result{mgen.Boolean: {{MutationID: "a", Status: rpt.Killed, Duration: 1500 * time.Millisecond}, {MutationID: "b", Status: rpt.NotCovered}}}
+
+	encoded := encodeResult(result)
+	assert.Equal(t, int64(1500), encoded[0].Mutations[0].DurationMS)
+	assert.Zero(t, encoded[0].Mutations[1].DurationMS, "no test ran")
+	assert.Equal(t, result, decodeResult(encoded))
 }

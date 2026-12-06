@@ -184,6 +184,8 @@ func runOutcomes(t *testing.T, profile string, conditions bool, mutations ...m.M
 	for _, report := range saved {
 		for _, entries := range report.Result {
 			for _, entry := range entries {
+				// The statuses count here, not how long the tests took.
+				entry.Duration = 0
 				outcomes[entry.MutationID] = entry
 			}
 		}
