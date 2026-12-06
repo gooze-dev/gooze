@@ -1057,3 +1057,29 @@ func TestTestResultDelegate_RenderSelectionScrolls(t *testing.T) {
 
 	assertGolden(t, "delegate_rows", strings.Join(rows, "\n"))
 }
+
+func TestTestExecutionModel_ShortMutationIDs(t *testing.T) {
+	for _, id := range []string{"m1", ""} {
+		t.Run("id "+id, func(t *testing.T) {
+			m := newTestExecutionModel()
+			m.resultsList.SetSize(80, 10)
+			m = m.handleStartMutation(startMutationMsg{id: id, thread: 0, kind: "arith", displayPath: "a.go"})
+
+			want := "ID: " + id
+			if id == "" {
+				want = "a.go" // no id, no ID column
+			}
+
+			if line := m.threadLineContent(0, 40); !strings.Contains(line, want) {
+				t.Fatalf("thread line = %q, want %q", line, want)
+			}
+
+			m.totalMutations = 1
+			m = m.handleCompletedMutation(completedMutationMsg{id: id, kind: "arith", displayPath: "a.go", status: "killed"})
+
+			if view := m.resultsList.View(); !strings.Contains(view, "killed") {
+				t.Fatalf("results = %q, want the completed mutant", view)
+			}
+		})
+	}
+}

@@ -84,7 +84,7 @@ func (d testResultDelegate) Render(w io.Writer, m list.Model, index int, item li
 	idStyle, statusStyle, typeStyle, fileStyle, displayFile := d.getStylesAndFile(result, isSelected, fileWidth)
 
 	line := fmt.Sprintf("%s  %s  %s  %s",
-		idStyle.Render(fmt.Sprintf("%-4s", result.id[:4])),
+		idStyle.Render(fmt.Sprintf("%-4s", shortID(result.id))),
 		statusStyle.Render(result.status),
 		typeStyle.Render(fmt.Sprintf("%-10s", result.typ)),
 		fileStyle.Render(displayFile),
@@ -400,7 +400,7 @@ func (m testExecutionModel) threadLineContent(thread, fileBudget int) string {
 
 	idStr := ""
 	if id := m.threadMutationIDs[thread]; id != "" {
-		idStr = fmt.Sprintf("ID: %-4s ", id[:4])
+		idStr = fmt.Sprintf("ID: %-4s ", shortID(id))
 	}
 
 	remainingForFile := max(fileBudget-len(idStr), 10)
@@ -546,7 +546,7 @@ func (m testExecutionModel) handleCompletedMutation(msg completedMutationMsg) te
 	}
 
 	result := testResult{
-		id:     msg.id[:4],
+		id:     shortID(msg.id),
 		file:   msg.displayPath,
 		typ:    fmt.Sprintf("%v", msg.kind),
 		status: msg.status,
