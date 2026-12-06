@@ -77,7 +77,7 @@ func TestParseMutagens(t *testing.T) {
 	assert.Nil(t, none, "no names means every default mutagen")
 
 	_, err = domain.ParseMutagens([]string{"comparison", " Bogus "})
-	require.EqualError(t, err, `unknown mutagen "Bogus"; gooze has arithmetic, boolean, numbers, comparison, logical, unary, bitwise, increment, assignment, branch, statement, loop, return, strings`)
+	require.EqualError(t, err, `unknown mutagen "Bogus"; gooze has arithmetic, boolean, numbers, comparison, logical, unary, bitwise, increment, assignment, branch, statement, loop, return, strings, concurrency`)
 
 	optIn, err := domain.ParseMutagens([]string{"statement,branch,loop"})
 	require.NoError(t, err)

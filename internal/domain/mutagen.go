@@ -506,20 +506,21 @@ func columnForOffset(content []byte, offset int) int {
 }
 
 var mutationGenerators = map[mgen.Type]func(ast.Node, *token.FileSet, []byte, rpt.Source) []m.Mutation{
-	mgen.Arithmetic: mutagens.GenerateArithmeticMutations,
-	mgen.Boolean:    mutagens.GenerateBooleanMutations,
-	mgen.Numbers:    mutagens.GenerateNumberMutations,
-	mgen.Comparison: mutagens.GenerateComparisonMutations,
-	mgen.Logical:    mutagens.GenerateLogicalMutations,
-	mgen.Unary:      mutagens.GenerateUnaryMutations,
-	mgen.Bitwise:    mutagens.GenerateBitwiseMutations,
-	mgen.Increment:  mutagens.GenerateIncrementMutations,
-	mgen.Assignment: mutagens.GenerateAssignmentMutations,
-	mgen.Branch:     mutagens.GenerateBranchMutations,
-	mgen.Statement:  mutagens.GenerateStatementMutations,
-	mgen.Loop:       mutagens.GenerateLoopMutations,
-	mgen.Return:     mutagens.GenerateReturnMutations,
-	mgen.Strings:    mutagens.GenerateStringMutations,
+	mgen.Arithmetic:  mutagens.GenerateArithmeticMutations,
+	mgen.Boolean:     mutagens.GenerateBooleanMutations,
+	mgen.Numbers:     mutagens.GenerateNumberMutations,
+	mgen.Comparison:  mutagens.GenerateComparisonMutations,
+	mgen.Logical:     mutagens.GenerateLogicalMutations,
+	mgen.Unary:       mutagens.GenerateUnaryMutations,
+	mgen.Bitwise:     mutagens.GenerateBitwiseMutations,
+	mgen.Increment:   mutagens.GenerateIncrementMutations,
+	mgen.Assignment:  mutagens.GenerateAssignmentMutations,
+	mgen.Branch:      mutagens.GenerateBranchMutations,
+	mgen.Statement:   mutagens.GenerateStatementMutations,
+	mgen.Loop:        mutagens.GenerateLoopMutations,
+	mgen.Return:      mutagens.GenerateReturnMutations,
+	mgen.Concurrency: mutagens.GenerateConcurrencyMutations,
+	mgen.Strings:     mutagens.GenerateStringMutations,
 }
 
 func generateMutationsForNode(
