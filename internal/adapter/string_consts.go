@@ -212,10 +212,8 @@ func (ix constIndex) fixLens(e ast.Expr) {
 				ix.fixConstant(node.Args[0])
 			}
 		case *ast.Ident:
-			c, _ := ix.info.Uses[node].(*types.Const)
-			if decl, ok := ix.decls[c]; ok && !ix.lensFixed[c] {
-				ix.lensFixed[c] = true
-				ix.fixLens(decl)
+			if c, ok := ix.info.Uses[node].(*types.Const); ok {
+				ix.fixConstLens(c)
 			}
 		}
 
@@ -248,17 +246,42 @@ func (ix constIndex) fix(e ast.Expr) {
 				ix.file(node).fixed[ix.span(node)] = true
 			}
 		case *ast.Ident:
-			c, _ := ix.info.Uses[node].(*types.Const)
-			if decl, ok := ix.decls[c]; ok && !ix.fixed[c] {
-				// Equivalent mutant: fixing again is the same; marking the
-				// constant only saves the walk.
-				ix.fixed[c] = true //gooze:ignore boolean
-				ix.fix(decl)
+			if c, ok := ix.info.Uses[node].(*types.Const); ok {
+				ix.fixConst(c)
 			}
 		}
 
 		return true
 	})
+}
+
+// fixConst fixes the string literals of the declaration of c, once.
+func (ix constIndex) fixConst(c *types.Const) {
+	if ix.fixed[c] {
+		return
+	}
+
+	// Equivalent mutant: fixing again is the same; marking the constant only
+	// saves the walk.
+	ix.fixed[c] = true //gooze:ignore boolean
+
+	if decl, ok := ix.decls[c]; ok {
+		ix.fix(decl)
+	}
+}
+
+// fixConstLens does what fixLens does for the declaration of c, once.
+func (ix constIndex) fixConstLens(c *types.Const) {
+	if ix.lensFixed[c] {
+		return
+	}
+
+	// Equivalent mutant: as in fixConst.
+	ix.lensFixed[c] = true //gooze:ignore boolean
+
+	if decl, ok := ix.decls[c]; ok {
+		ix.fixLens(decl)
+	}
 }
 
 // addValue records the value of e when it is a named constant: a literal's
