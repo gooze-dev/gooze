@@ -22,8 +22,13 @@ type buildChecks struct {
 	fset  *token.FileSet
 	// divisors are the divisors of the integer divisions and remainders.
 	divisors []Span
-	// cases are the case values of each switch with a tag.
+	// cases are the case values of each switch with a tag, and the keys of
+	// each composite literal: none may equal another.
 	cases [][]Span
+	// fixed are the string literals no mutant may change: import paths and
+	// struct tags, which must stay as they are, and a literal indexed or
+	// sliced, whose constant index may then be out of range.
+	fixed []Span
 	// unordered are the offsets of the operators of the binary expressions
 	// with an operand whose type has no order: no ordering operator builds
 	// there.
@@ -51,6 +56,10 @@ func newBuildChecks(file *ast.File, fset *token.FileSet, typed typeInfo) *buildC
 			if node.Tag != nil {
 				checks.cases = append(checks.cases, caseValues(node, checks.spanOf))
 			}
+		case *ast.CompositeLit:
+			checks.cases = append(checks.cases, literalKeys(node, checks.spanOf))
+		default:
+			checks.fixed = append(checks.fixed, fixedLiterals(n, checks.spanOf)...)
 		}
 
 		return true
@@ -99,6 +108,53 @@ func caseValues(sw *ast.SwitchStmt, spanOf func(ast.Node) Span) []Span {
 	return spans
 }
 
+// literalKeys returns the spans of the keys of a composite literal.
+func literalKeys(lit *ast.CompositeLit, spanOf func(ast.Node) Span) []Span {
+	var spans []Span
+
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			spans = append(spans, spanOf(kv.Key))
+		}
+	}
+
+	return spans
+}
+
+// fixedLiterals returns the spans of the string literals of n that no mutant
+// may change: an import path, a struct tag, a literal indexed or sliced.
+func fixedLiterals(n ast.Node, spanOf func(ast.Node) Span) []Span {
+	var lit *ast.BasicLit
+
+	switch node := n.(type) {
+	case *ast.ImportSpec:
+		lit = node.Path
+	case *ast.Field:
+		lit = node.Tag
+	case *ast.IndexExpr:
+		lit = stringLit(node.X)
+	case *ast.SliceExpr:
+		lit = stringLit(node.X)
+	}
+
+	if lit == nil {
+		return nil
+	}
+
+	return []Span{spanOf(lit)}
+}
+
+// stringLit returns expr when it is a string literal, else nil.
+func stringLit(expr ast.Expr) *ast.BasicLit {
+	// Equivalent mutant: STRING is the last literal kind, and no other kind
+	// of literal is indexed, so == is <= and >=.
+	if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING { //gooze:ignore comparison
+		return lit
+	}
+
+	return nil
+}
+
 // keepBuilding drops the mutants of n that can't build and counts them.
 func (c *buildChecks) keepBuilding(mutationType mgen.Type, mutations []m.Mutation, n ast.Node, fset *token.FileSet, content []byte) []m.Mutation {
 	before := len(mutations)
@@ -128,6 +184,10 @@ func (c *buildChecks) breaksBuild(content, mutated []byte) bool {
 		if divisor.contains(at) && isZero(mutatedValue(divisor, content, mutated)) {
 			return true
 		}
+	}
+
+	if slices.ContainsFunc(c.fixed, func(lit Span) bool { return lit.contains(at) }) {
+		return true
 	}
 
 	return slices.ContainsFunc(c.cases, func(values []Span) bool {

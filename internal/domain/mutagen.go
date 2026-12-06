@@ -519,6 +519,7 @@ var mutationGenerators = map[mgen.Type]func(ast.Node, *token.FileSet, []byte, rp
 	mgen.Statement:  mutagens.GenerateStatementMutations,
 	mgen.Loop:       mutagens.GenerateLoopMutations,
 	mgen.Return:     mutagens.GenerateReturnMutations,
+	mgen.Strings:    mutagens.GenerateStringMutations,
 }
 
 func generateMutationsForNode(

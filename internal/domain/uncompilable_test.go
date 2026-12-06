@@ -127,3 +127,40 @@ func TestMutagen_ArithmeticSkipsZeroDivisors(t *testing.T) {
 	// Without types, n isn't known to be an integer.
 	assert.Contains(t, changedLines(streamWithTypes(t, uncompilableSrc, false, mgen.Arithmetic)), "r := n % (2 / 5)")
 }
+
+// stringsSrc has string literals a mutant may change and ones it must leave:
+// an import path, a struct tag, a literal it indexes, and keys and case
+// values that would equal another.
+const stringsSrc = `package p
+
+import "fmt"
+
+type user struct {
+	Name string ` + "`json:\"name\"`" + `
+}
+
+var names = map[string]int{"": 0, "a": 1}
+
+func Greet(n int, s string) (string, byte) {
+	switch s {
+	case "":
+		return "none", "xyz"[1]
+	case "b":
+		return fmt.Sprintf("%d", n), 0
+	}
+
+	return ` + "`raw`" + `, 0
+}
+`
+
+func TestMutagen_StringsSkipsLiteralsThatMustStay(t *testing.T) {
+	want := []string{
+		`case "gooze":`,                                  // "" -> "gooze"; "b" -> "" would duplicate case ""
+		`return "", "xyz"[1]`,                            // "xyz" stays: ""[1] doesn't build
+		`return ""` + ", 0",                              // the raw string
+		`return fmt.Sprintf("", n), 0`,                   // a format string too
+		`var names = map[string]int{"gooze": 0, "a": 1}`, // "a" -> "" would duplicate the key ""
+	}
+
+	assert.ElementsMatch(t, want, changedLines(streamWithTypes(t, stringsSrc, false, mgen.Strings)))
+}
