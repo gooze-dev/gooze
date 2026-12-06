@@ -341,7 +341,8 @@ func summarizeView(reports pkg.FileSpill[m.Report], paths []m.Path, slowest int)
 		summary.Survivors = append(summary.Survivors, survivors...)
 		summary.BuildErrors = append(summary.BuildErrors, buildErrors...)
 
-		for _, mutant := range timedMutants(report, change.Line) {
+		// A killed mutant's report holds no diff; older reports no line.
+		for _, mutant := range timedMutants(report, cmp.Or(report.Line, change.Line)) {
 			summary.Slowest = keepSlowest(summary.Slowest, mutant, slowest)
 		}
 
