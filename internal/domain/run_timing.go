@@ -34,7 +34,9 @@ type timingTally struct {
 	byPkg  map[string]time.Duration
 }
 
-func (t *timingTally) add(pkg string, elapsed time.Duration, timedOut bool) {
+// add records a mutant of pkg whose tests took elapsed, retried of it in
+// attempts that timed out and ran again, and whether it ended timed out.
+func (t *timingTally) add(pkg string, elapsed, retried time.Duration, timedOut bool) {
 	if t.byPkg == nil {
 		t.byPkg = map[string]time.Duration{}
 	}
@@ -45,6 +47,8 @@ func (t *timingTally) add(pkg string, elapsed time.Duration, timedOut bool) {
 	if timedOut {
 		t.timing.TimeoutTime += elapsed
 		t.timing.Timeouts++
+	} else {
+		t.timing.TimeoutTime += retried
 	}
 
 	t.byPkg[pkg] += elapsed

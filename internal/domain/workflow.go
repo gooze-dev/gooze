@@ -1403,6 +1403,9 @@ type mutationOutcome struct {
 	// package's baseline check is not part of it.
 	ran     bool
 	elapsed time.Duration
+	// retried is the part of elapsed spent in attempts that timed out and
+	// were run again (run.timeout_retries).
+	retried time.Duration
 	// dropped is set for a mutant the run was interrupted in: its result is
 	// not known.
 	dropped bool
@@ -1570,7 +1573,7 @@ func (w *workflow) collectResults(
 		}
 
 		if outcome.ran {
-			collected.timing.add(packageOf(outcome.mutation.Source.Key()), outcome.elapsed, timedOut(outcome.result))
+			collected.timing.add(packageOf(outcome.mutation.Source.Key()), outcome.elapsed, outcome.retried, timedOut(outcome.result))
 		}
 
 		w.progress.DisplayCompletedTestInfo(ctx, outcome.mutation, outcome.result)
@@ -1760,7 +1763,7 @@ func (w *workflow) runMutation(
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
 
 	started := time.Now()
-	result, err := runRetrying(ctx, ws, mutation, limits)
+	result, retried, err := runRetrying(ctx, ws, mutation, limits)
 	elapsed := time.Since(started)
 
 	mutation.MutatedCode = nil
@@ -1769,7 +1772,7 @@ func (w *workflow) runMutation(
 		return mutationOutcome{mutation: mutation, dropped: true}
 	}
 
-	return mutationOutcome{mutation: mutation, result: result, err: err, ran: true, elapsed: elapsed}
+	return mutationOutcome{mutation: mutation, result: result, err: err, ran: true, elapsed: elapsed, retried: retried}
 }
 
 // mutantLimits bound the tests of each mutant: timeout, and how many times a
@@ -1780,32 +1783,44 @@ type mutantLimits struct {
 }
 
 // runRetrying runs mutation in ws within limits.timeout, and again up to
-// limits.retries times while it times out: a slow machine or a flaky test can
-// time out once, a mutant that loops forever every time.
-func runRetrying(ctx context.Context, ws Workspace, mutation m.Mutation, limits mutantLimits) (m.Result, error) {
-	result, err := runWithin(ctx, ws, mutation, limits.timeout)
+// limits.retries times while its deadline passes: a slow machine or a flaky
+// test can time out once, a mutant that loops forever every time. A memory or
+// disk limit, which a retry would hit again, isn't retried. It also returns
+// how long the attempts that were run again took.
+func runRetrying(ctx context.Context, ws Workspace, mutation m.Mutation, limits mutantLimits) (m.Result, time.Duration, error) {
+	var retried time.Duration
+
+	started := time.Now()
+	result, expired, err := runWithin(ctx, ws, mutation, limits.timeout)
 
 	for range limits.retries {
-		if err != nil || ctx.Err() != nil || !timedOut(result) {
+		if err != nil || ctx.Err() != nil || !expired {
 			break
 		}
 
-		result, err = runWithin(ctx, ws, mutation, limits.timeout)
+		retried += time.Since(started)
+		started = time.Now()
+		result, expired, err = runWithin(ctx, ws, mutation, limits.timeout)
 	}
 
-	return result, err
+	return result, retried, err
 }
 
-// runWithin runs mutation in ws, within timeout when it is positive.
-func runWithin(ctx context.Context, ws Workspace, mutation m.Mutation, timeout time.Duration) (m.Result, error) {
+// runWithin runs mutation in ws, within timeout when it is positive, and
+// reports whether that deadline passed.
+func runWithin(ctx context.Context, ws Workspace, mutation m.Mutation, timeout time.Duration) (m.Result, bool, error) {
 	if timeout <= 0 {
-		return ws.Run(ctx, mutation)
+		result, err := ws.Run(ctx, mutation)
+
+		return result, false, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	attempt, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	return ws.Run(ctx, mutation)
+	result, err := ws.Run(attempt, mutation)
+
+	return result, ctx.Err() == nil && errors.Is(attempt.Err(), context.DeadlineExceeded), err
 }
 
 func getMutationStatus(result m.Result, mutation m.Mutation) rpt.TestStatus {

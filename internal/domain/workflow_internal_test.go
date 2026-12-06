@@ -145,10 +145,17 @@ func TestRunWithin(t *testing.T) {
 		1:           rpt.Timeout,
 		time.Minute: rpt.Killed,
 	} {
-		result, err := runWithin(context.Background(), ws, mutation, timeout)
+		result, expired, err := runWithin(context.Background(), ws, mutation, timeout)
 		require.NoError(t, err)
 		assert.Equal(t, want, getMutationStatus(result, mutation), "timeout %s", timeout)
+		assert.Equal(t, want == rpt.Timeout, expired, "timeout %s", timeout)
 	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, expired, _ := runWithin(canceled, ws, mutation, time.Minute)
+	assert.False(t, expired, "the run ended, not the mutant's deadline")
 }
 
 func TestDispatch(t *testing.T) {
@@ -191,43 +198,32 @@ func TestWorkflow_Untested_ExactRetestsForeignResults(t *testing.T) {
 	}
 }
 
-// timingOutWorkspace times out its first timeouts runs, then kills; with
-// err it also fails every run.
+// timingOutWorkspace times out its first timeouts runs, waiting for the
+// deadline, then kills; with err it also fails every run, and with limit it
+// reports a timeout at once, as a memory or disk limit does.
 type timingOutWorkspace struct {
 	timeouts int
 	runs     int
 	err      error
+	limit    bool
 }
 
-func (w *timingOutWorkspace) Run(_ context.Context, mutation m.Mutation) (m.Result, error) {
+func (w *timingOutWorkspace) Run(ctx context.Context, mutation m.Mutation) (m.Result, error) {
 	w.runs++
 
 	status := rpt.Killed
 	if w.runs <= w.timeouts {
 		status = rpt.Timeout
+
+		if !w.limit {
+			<-ctx.Done()
+		}
 	}
 
 	return m.Result{mutation.Type: {{MutationID: mutation.ID, Status: status}}}, w.err
 }
 
 func (w *timingOutWorkspace) Close(context.Context) {}
-
-func TestRunRetrying_NoRetryAfterAnErrorOrTheEnd(t *testing.T) {
-	mutation := m.Mutation{ID: "a", Type: mgen.Arithmetic}
-	limits := mutantLimits{timeout: time.Minute, retries: 3}
-
-	failing := &timingOutWorkspace{timeouts: 9, err: errors.New("boom")}
-	_, err := runRetrying(context.Background(), failing, mutation, limits)
-	require.Error(t, err)
-	assert.Equal(t, 1, failing.runs, "an error")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	ended := &timingOutWorkspace{timeouts: 9}
-	_, _ = runRetrying(ctx, ended, mutation, limits)
-	assert.Equal(t, 1, ended.runs, "the run ended")
-}
 
 func TestRunRetrying(t *testing.T) {
 	mutation := m.Mutation{ID: "a", Type: mgen.Arithmetic}
@@ -246,10 +242,37 @@ func TestRunRetrying(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ws := &timingOutWorkspace{timeouts: tc.timeouts}
 
-			result, err := runRetrying(context.Background(), ws, mutation, mutantLimits{timeout: time.Minute, retries: tc.retries})
+			result, retried, err := runRetrying(context.Background(), ws, mutation, mutantLimits{timeout: 10 * time.Millisecond, retries: tc.retries})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, status(result))
 			assert.Equal(t, tc.runs, ws.runs)
+
+			if tc.runs > 1 {
+				assert.GreaterOrEqual(t, retried, time.Duration(tc.runs-1)*10*time.Millisecond, "the timed-out attempts run again")
+			} else {
+				assert.Zero(t, retried)
+			}
 		})
 	}
+}
+
+func TestRunRetrying_NoRetryAfterAnErrorALimitOrTheEnd(t *testing.T) {
+	mutation := m.Mutation{ID: "a", Type: mgen.Arithmetic}
+	limits := mutantLimits{timeout: 10 * time.Millisecond, retries: 3}
+
+	failing := &timingOutWorkspace{timeouts: 9, err: errors.New("boom")}
+	_, _, err := runRetrying(context.Background(), failing, mutation, limits)
+	require.Error(t, err)
+	assert.Equal(t, 1, failing.runs, "an error")
+
+	limited := &timingOutWorkspace{timeouts: 9, limit: true}
+	_, _, _ = runRetrying(context.Background(), limited, mutation, limits)
+	assert.Equal(t, 1, limited.runs, "a memory or disk limit, which a retry hits again")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	ended := &timingOutWorkspace{timeouts: 9}
+	_, _, _ = runRetrying(ctx, ended, mutation, limits)
+	assert.Equal(t, 1, ended.runs, "the run ended")
 }

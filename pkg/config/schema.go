@@ -171,7 +171,7 @@ func testRunFields() []Field {
 		},
 		{
 			Name: "timeout_retries", Kind: KindInt, Default: 0, Min: new(0),
-			Doc: "How many times a mutant that timed out is tested again before it counts as a timeout: a slow machine or a flaky test can time out once, a mutant that loops forever every time. Each retry costs up to a mutation timeout.",
+			Doc: "How many times a mutant that timed out is tested again before it counts as a timeout: a slow machine or a flaky test can time out once, a mutant that loops forever every time. Only a passed deadline is retried, not a memory or disk limit; each retry costs up to a mutation timeout, counted in the run's time in timeouts.",
 		},
 		{
 			Name: "test_flags", Kind: KindStringList, Default: []string{},
