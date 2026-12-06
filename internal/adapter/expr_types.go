@@ -237,9 +237,7 @@ func isInteger(t types.Type) bool {
 // its constraint lists no types (any, comparable, methods only).
 func isUnordered(t types.Type) bool {
 	if param, ok := t.(*types.TypeParam); ok {
-		iface, ok := param.Constraint().Underlying().(*types.Interface)
-
-		return !ok || !orderedTerms(iface)
+		return !types.Satisfies(param, orderedConstraint)
 	}
 
 	basic, ok := t.Underlying().(*types.Basic)
@@ -251,46 +249,23 @@ func isUnordered(t types.Type) bool {
 	return basic.Info()&types.IsOrdered == 0 //gooze:ignore comparison
 }
 
-// orderedTerms reports whether iface, with the interfaces it embeds, lists
-// types and all of them have an order, as ~int | ~float64 does: only then
-// can its type parameters be ordered. any and comparable list none, and
-// *A | *B lists pointers.
-func orderedTerms(iface *types.Interface) bool {
-	terms := 0
+// orderedConstraint is cmp.Ordered: every ordered basic type and the types
+// built on them. A type parameter that satisfies it can be ordered, as its
+// type set holds no other type; any, comparable or *A | *B can't. An empty
+// type set, as interface{ int; string } has, satisfies it too, but no
+// function with it can be instantiated.
+var orderedConstraint = func() *types.Interface {
+	var terms []*types.Term
 
-	for embedded := range iface.EmbeddedTypes() {
-		var termTypes []types.Type
-
-		switch e := embedded.(type) {
-		case *types.Union:
-			for i := range e.Len() {
-				termTypes = append(termTypes, e.Term(i).Type())
-			}
-		default:
-			if inner, ok := e.Underlying().(*types.Interface); ok {
-				if !orderedTerms(inner) {
-					return false
-				}
-
-				terms++
-
-				continue
-			}
-
-			termTypes = append(termTypes, e)
-		}
-
-		for _, term := range termTypes {
-			if isUnordered(term) {
-				return false
-			}
-
-			terms++
+	for kind := types.Int; kind <= types.String; kind++ {
+		// Equivalent: the flags are never negative, so != 0 is > 0.
+		if basic := types.Typ[kind]; basic.Info()&types.IsOrdered != 0 { //gooze:ignore comparison
+			terms = append(terms, types.NewTerm(true, basic))
 		}
 	}
 
-	return terms > 0
-}
+	return types.NewInterfaceType(nil, []types.Type{types.NewUnion(terms)}).Complete()
+}()
 
 // isIndexed reports whether a range over a value of type t gives keys in
 // [0, len): a slice, an array or a pointer to one, a string or an integer.

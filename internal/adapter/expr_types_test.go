@@ -228,6 +228,26 @@ type mixed interface{ int | *point }
 
 type nums interface{ ~int | ~string }
 
+type integer interface{ ~int | ~int64 }
+
+type float interface{ ~float32 | ~float64 }
+
+type ordered interface{ integer | float | ~string }
+
+type stringer interface{ String() string }
+
+func H[A ordered, B interface{ integer }, C interface{ comparable; ~int }, D interface {
+	stringer
+	~int
+}, E interface{ ~int | *point; ~int }, X interface{ ~int | ~complex128 }](a A, b B, c C, d D, e E, z X) {
+	_ = z == z
+	_ = a < a
+	_ = b < b
+	_ = c < c
+	_ = d < d
+	_ = e < e
+}
+
 func G[P *point | *id, Q ptrs, M mixed, O nums, E interface{ nums }, R interface{ ptrs }](p P, q Q, m M, o O, x E, r R) {
 	_ = r == r
 	_ = p == p
@@ -267,11 +287,11 @@ func F[T comparable, N ~int | ~float64](a, b point, p *int, n id, f float64, c c
 
 	assert.True(t, unordered[spanIn(t, src, "p != nil", "nil")], "untyped nil")
 
-	for _, expr := range []string{"n / 2", "f / 2", "v < v", `"x" < "y"`, "1 == e", "o < o", "x < x"} {
+	for _, expr := range []string{"n / 2", "f / 2", "v < v", `"x" < "y"`, "1 == e", "o < o", "x < x", "a < a", "b < b", "c < c", "d < d", "e < e"} {
 		assert.False(t, unordered[spanIn(t, src, expr, strings.Fields(expr)[0])], "%s: ordered or ordered by its constraint", expr)
 	}
 
-	for _, expr := range []string{"p == p", "q == q", "m == m", "r == r"} {
+	for _, expr := range []string{"p == p", "q == q", "m == m", "r == r", "z == z"} {
 		assert.True(t, unordered[spanIn(t, src, expr, strings.Fields(expr)[0])], "%s: a term of its constraint has no order", expr)
 	}
 }
