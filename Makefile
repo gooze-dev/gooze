@@ -10,9 +10,9 @@ SEMGREP_VERSION := 1.181.0
 BENCHTIME ?= 100ms
 
 # Whitelisted packages
-PKG_WHITELIST :=  ./cmd/... ./internal/... ./pkg/...
+PKG_WHITELIST :=  ./internal/... ./pkg/...
 # Same tree as PKG_WHITELIST, as plain paths for tools that do not understand `/...`.
-SEMGREP_TARGETS := ./cmd ./internal ./pkg
+SEMGREP_TARGETS := ./internal ./pkg main.go
 
 .PHONY: all install-tools build lint test clean run fmt mocks clean-mocks install-precommit semgrep install-semgrep
 
@@ -51,7 +51,7 @@ install-tools: install-cobra-cli install-precommit-tools install-golangci-lint i
 
 
 build:
-	@go build -o $(bin)/$(name) ./cmd/gooze
+	@go build -o $(bin)/$(name) .
 	@echo "Built $(name) binary at $(PWD)/$(bin)/$(name)"
 
 lint:
