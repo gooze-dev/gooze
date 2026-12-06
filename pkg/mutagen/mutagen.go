@@ -40,7 +40,7 @@ var (
 	Increment = Type{Name: "increment", Version: 1}
 	// Assignment mutates compound assignments (x += y -> x -= y, x += y -> x = y).
 	Assignment = Type{Name: "assignment", Version: 1}
-	// Branch mutates branch and conditional expressions (if, for, switch conditions).
+	// Branch mutates conditions and empties blocks and clauses (if, for, switch, type switch, select).
 	// Version 2 also empties the clauses of type switches and selects.
 	Branch = Type{Name: "branch", Version: 2}
 	// Statement deletes statements (assignments, expressions, defer, go, send).
