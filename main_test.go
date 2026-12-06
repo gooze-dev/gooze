@@ -233,8 +233,7 @@ func TestFileLayoutProblems(t *testing.T) {
 func TestFileLayout(t *testing.T) {
 	var files []string
 
-	// The module's root, two levels up from cmd/gooze.
-	root := filepath.Join("..", "..")
+	root := "."
 
 	err := filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {

@@ -2,10 +2,10 @@
 # Clean-architecture rules for gooze.
 #
 # Dependency direction (outer -> inner):
-#   cmd -> internal/controller -> internal/domain -> internal/model -> pkg
-#   cmd/gooze/main.go is the only file of cmd: it builds the adapters and
-#   hands them to internal/controller/cli, the commands.
-#   internal/adapter implements ports for domain and is wired in cmd.
+#   main -> internal/controller -> internal/domain -> internal/model -> pkg
+#   main.go, at the module root so that go install gooze.dev/pkg/gooze
+#   works, builds the adapters and hands them to internal/controller/cli,
+#   the commands. internal/adapter implements ports for domain.
 #   pkg/... is public API shared with other modules: it imports only the
 #   standard library and gopkg.in/yaml.v3 (generated mocks aside, which live in mocks packages).
 #
@@ -68,7 +68,7 @@ rules:
     imports only `pkg`, `internal/domain` may import `model`,
     `pkg` and its own sub-packages, and `internal/controller` talks to
     `domain`, never to `adapter` or `cmd`. Declare an interface (port) in the
-    inner layer and inject the implementation from `cmd`.
+    inner layer and inject the implementation from `main.go`.
   metadata:
     category: architecture
     confidence: HIGH
@@ -113,7 +113,7 @@ rules:
   message: >-
     `$PKG` is an outer layer. `internal/controller` and its sub-packages (the
     UI and the cli commands) talk to `domain`, never to `adapter` or `cmd`:
-    take the implementation through cli.Deps, which cmd/gooze/main.go wires.
+    take the implementation through cli.Deps, which main.go wires.
   metadata:
     category: architecture
     confidence: HIGH
