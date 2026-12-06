@@ -164,4 +164,7 @@ func TestBuildChecks_SubsumeLogsNothingWhenItLeavesNothingOut(t *testing.T) {
 
 	(&buildChecks{skipped: map[string]int{}}).logSkipped("p.go")
 	assert.NotContains(t, logs.String(), "subsume")
+
+	(&buildChecks{skipped: map[string]int{}, subsumed: 1}).logSkipped("q.go")
+	assert.Contains(t, logs.String(), "file=q.go count=1", "a single mutant")
 }
