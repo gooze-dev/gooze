@@ -1199,3 +1199,12 @@ func TestRunCmd_CoverageInGOFLAGSIsAUsageError(t *testing.T) {
 	assert.Equal(t, m.ExitUsage, coded.Code)
 	assert.ErrorContains(t, err, "GOFLAGS: -cover")
 }
+
+func TestRunCmd_CoverageInGOFLAGSLeavesEstimateAlone(t *testing.T) {
+	t.Setenv("GOFLAGS", "-cover")
+
+	mockWorkflow := domainmocks.NewMockWorkflow(t)
+	mockWorkflow.On("Estimate", mock.Anything, mock.Anything).Return(nil)
+
+	require.NoError(t, diffRunCmd(t, mockWorkflow, "run", "--estimate", "./..."), "an estimate runs no test")
+}
