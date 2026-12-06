@@ -85,7 +85,7 @@ func All() []Mutagen {
 		{Type: Return, Doc: `Replaces each returned value with its type's zero value: an error with nil, a computed number, string or bool with 0, "" or false, a pointer, slice, map, channel, func or interface with nil. It takes the zero of the function's result type, so a custom error becomes nil, and leaves out values already zero, numeric and bool literals (numbers and boolean change those) and recursive calls (loop). Needs type information.`},
 		{Type: Strings, Doc: `Replaces string literals with "" and "" with "gooze", except import paths, struct tags, literals that are indexed or sliced, and keys or case values that would equal another.`},
 		{Type: Concurrency, Doc: "Removes a lock and its unlock together, makes an atomic add or store a plain one (atomic.AddInt64(&n, 1) -> n += 1), and an unbuffered channel buffered. Most are killed only with --test-flags=-race, or time out."},
-		{Type: Call, Doc: "Changes what crosses a call: swaps two arguments of the same type, makes an argument its zero value (not a context, a literal or zero already), and makes the result of x = f() the zero value. Needs type information."},
+		{Type: Call, Doc: "Changes what crosses a call, one mutant of each kind per call: swaps the first two arguments of the same type (not of Swap, Max, Min, Equal and other symmetric functions), makes the first argument it can its zero value (not a literal, a context, an io.Writer or io.Reader, the last read of a variable, or an argument of a generic function), and makes the result of x = f() the zero value. Needs type information."},
 	}
 }
 
