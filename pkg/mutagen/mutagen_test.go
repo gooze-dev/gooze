@@ -21,6 +21,7 @@ func TestTypes(t *testing.T) {
 	assert.Equal(t, Type{Name: "statement", Version: 1}, Statement)
 	assert.Equal(t, Type{Name: "loop", Version: 1}, Loop)
 	assert.Equal(t, Type{Name: "return", Version: 1}, Return)
+	assert.Equal(t, Type{Name: "concurrency", Version: 1}, Concurrency)
 }
 
 func TestType_String(t *testing.T) {
@@ -30,13 +31,13 @@ func TestType_String(t *testing.T) {
 func TestNames(t *testing.T) {
 	assert.Equal(t, []string{
 		"arithmetic", "boolean", "numbers", "comparison", "logical",
-		"unary", "bitwise", "increment", "assignment", "branch", "statement", "loop", "return",
+		"unary", "bitwise", "increment", "assignment", "branch", "statement", "loop", "return", "concurrency",
 	}, Names())
 }
 
 func TestAll(t *testing.T) {
 	all := All()
-	require.Len(t, all, 13)
+	require.Len(t, all, 14)
 
 	types := make([]Type, 0, len(all))
 	for _, mg := range all {
@@ -44,7 +45,7 @@ func TestAll(t *testing.T) {
 		assert.NotEmpty(t, mg.Doc, mg.Name)
 	}
 
-	assert.Equal(t, []Type{Arithmetic, Boolean, Numbers, Comparison, Logical, Unary, Bitwise, Increment, Assignment, Branch, Statement, Loop, Return}, types)
+	assert.Equal(t, []Type{Arithmetic, Boolean, Numbers, Comparison, Logical, Unary, Bitwise, Increment, Assignment, Branch, Statement, Loop, Return, Concurrency}, types)
 }
 
 func TestDefaults(t *testing.T) {
@@ -85,6 +86,6 @@ func TestIsValid(t *testing.T) {
 func TestVersions(t *testing.T) {
 	assert.Equal(t, map[string]int{
 		"arithmetic": 1, "boolean": 1, "numbers": 1, "comparison": 3, "logical": 1,
-		"unary": 1, "bitwise": 1, "increment": 1, "assignment": 1, "branch": 1, "statement": 1, "loop": 1, "return": 1,
+		"unary": 1, "bitwise": 1, "increment": 1, "assignment": 1, "branch": 1, "statement": 1, "loop": 1, "return": 1, "concurrency": 1,
 	}, Versions())
 }
