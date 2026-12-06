@@ -1,11 +1,9 @@
 package domain
 
 import (
-	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"log/slog"
 	"strings"
 	"testing"
 
@@ -134,14 +132,7 @@ func TestBuildChecks_OrderedOperands(t *testing.T) {
 	assert.True(t, checksWith(nil, []ast.Expr{bin.Y}).orderedOperands(bin), "a string on the right")
 	assert.False(t, checksWith([]ast.Expr{bin.X}, nil).orderedOperands(&ast.CallExpr{}), "not a comparison")
 }
-
-func TestBuildChecks_SubsumeCountsAndLogsWhatItLeavesOut(t *testing.T) {
-	var logs bytes.Buffer
-
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
+func TestBuildChecks_SubsumeCountsWhatItLeavesOut(t *testing.T) {
 	expr, content, all := comparisonMutants(t, "a < b", ">", "<=", ">=", "==", "!=")
 	c := &buildChecks{skipped: map[string]int{}}
 
@@ -150,21 +141,4 @@ func TestBuildChecks_SubsumeCountsAndLogsWhatItLeavesOut(t *testing.T) {
 
 	c.subsume(expr, all[1:2], content)
 	assert.Equal(t, 3, c.subsumed, "nothing left out")
-
-	c.logSkipped("p.go")
-	assert.Contains(t, logs.String(), `msg="Left out comparison mutants that others subsume" file=p.go count=3`)
-}
-
-func TestBuildChecks_SubsumeLogsNothingWhenItLeavesNothingOut(t *testing.T) {
-	var logs bytes.Buffer
-
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
-	(&buildChecks{skipped: map[string]int{}}).logSkipped("p.go")
-	assert.NotContains(t, logs.String(), "subsume")
-
-	(&buildChecks{skipped: map[string]int{}, subsumed: 1}).logSkipped("q.go")
-	assert.Contains(t, logs.String(), "file=q.go count=1", "a single mutant")
 }

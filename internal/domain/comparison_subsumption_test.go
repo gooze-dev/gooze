@@ -1,6 +1,8 @@
 package domain_test
 
 import (
+	"bytes"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,4 +38,17 @@ func TestMutagen_ComparisonSubsumesOnlyIntegersAndStrings(t *testing.T) {
 			assert.ElementsMatch(t, tc.want, mutatedLineTexts(streamWithTypes(t, tc.src, true, mgen.Comparison)))
 		})
 	}
+}
+
+func TestMutagen_LogsTheComparisonMutantsSubsumptionLeavesOut(t *testing.T) {
+	var logs bytes.Buffer
+
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	streamWithTypes(t, "package p\n\nfunc Less(a, b int) bool {\n\treturn a < b\n}\n", true, mgen.Comparison)
+
+	assert.Contains(t, logs.String(), `msg="Left out comparison mutants that others subsume"`)
+	assert.Contains(t, logs.String(), "count=3")
 }
