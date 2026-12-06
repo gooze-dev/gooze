@@ -53,7 +53,7 @@ func TestRunUnmutatedTests_RunsEveryTest(t *testing.T) {
 	runner := &failFastRunner{}
 	mutation := m.Mutation{Source: rpt.Source{Origin: &rpt.File{ShortPath: "p/a.go"}}}
 
-	err := runUnmutatedTests(context.Background(), runner, "/w", "/w/p/a_test.go", mutation)
+	err := runUnmutatedTests(context.Background(), runner, "/w", "/w/p/a_test.go", mutation, "")
 
 	var failing *FailingTestsError
 

@@ -124,9 +124,12 @@ type baselinePolicy struct {
 	// timeoutFactor derives each package's mutant timeout from its baseline
 	// time (run.timeout_factor); 0 keeps run.mutation_timeout.
 	timeoutFactor int
+	// parallel is how many workers test mutants side by side (run.parallel),
+	// while each baseline ran alone.
+	parallel int
 }
 
 func (args TestArgs) baselinePolicy() baselinePolicy {
 	// Equivalent: run.flaky is fail or skip, so == skip is >= skip.
-	return baselinePolicy{runs: max(args.BaselineRuns, 1), skip: args.Flaky == FlakySkip, timeoutFactor: args.TimeoutFactor} //gooze:ignore comparison
+	return baselinePolicy{runs: max(args.BaselineRuns, 1), skip: args.Flaky == FlakySkip, timeoutFactor: args.TimeoutFactor, parallel: max(args.Threads, 1)} //gooze:ignore comparison
 }

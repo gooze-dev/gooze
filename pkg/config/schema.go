@@ -170,8 +170,8 @@ func testRunFields() []Field {
 			Doc: "Which tests run against a mutant: package runs every test of its package; covering runs only those that cover its line, mapped once per package by running each test with a coverage profile, and a line no test covers makes the mutant not covered. It assumes no test depends on what another one leaves behind.",
 		},
 		{
-			Name: "timeout_factor", Kind: KindInt, Default: 0, Min: new(0),
-			Doc: "Derives each package's mutant timeout from how long its tests take without any mutation: this many times as long, at least 30 seconds and at most run.mutation_timeout, so a mutant that loops forever stops early in a fast suite. With run.baseline_runs above 1 the slowest run counts. 0, the default, uses run.mutation_timeout for every mutant. The baseline doesn't rebuild a package the build cache holds, while each mutant does, so leave room for the build: 10 or more with -race, cgo or large packages, and more with a high run.parallel. A mutant that times out is stored like any result.",
+			Name: "timeout_factor", Kind: KindInt, Default: 10, Min: new(0),
+			Doc: "Derives each package's mutant timeout from how long its tests take without any mutation: this many times as long, times run.parallel as that many mutants share the machine, at least 30 seconds and at most run.mutation_timeout, so a mutant that loops forever stops early in a fast suite. The baseline rebuilds the package and its tests as each mutant does, so the build counts too. With run.baseline_runs above 1 the slowest run counts. 0 uses run.mutation_timeout for every mutant. A mutant that times out is stored like any result.",
 		},
 		{
 			Name: "diff_coverage", Kind: KindBool, Default: false,
