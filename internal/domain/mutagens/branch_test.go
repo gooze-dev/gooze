@@ -380,14 +380,17 @@ func TestGenerateBranchMutations_SwitchStatement(t *testing.T) {
 	source := `package main
 
 func test(x int) string {
+	name := ""
 	switch x {
 	case 1:
-		return "one"
+		name = "one"
 	case 2:
-		return "two"
+		name = "two"
 	default:
-		return "other"
+		name = "other"
 	}
+
+	return name
 }
 `
 	fset := token.NewFileSet()
@@ -412,7 +415,7 @@ func test(x int) string {
 		code := string(mutation.MutatedCode)
 
 		// Check that at least one case body was removed
-		if strings.Contains(code, "case 1:") && !strings.Contains(code, `return "one"`) {
+		if strings.Contains(code, "case 1:") && !strings.Contains(code, `name = "one"`) {
 			foundRemovedCase = true
 		}
 	}
@@ -590,4 +593,147 @@ func TestGenerateBranchMutations_IfElseMutantsBuild(t *testing.T) {
 		"}", // the else block goes
 	}, mutantsOf(t, GenerateBranchMutations, body))
 	assertMutantsBuild(t, body)
+}
+
+// assertCodeMutantsBuild type-checks each branch mutant of code, a file.
+func assertCodeMutantsBuild(t *testing.T, code string) []string {
+	t.Helper()
+
+	var mutated []string
+
+	for _, mutation := range generateAll(t, GenerateBranchMutations, code) {
+		fset := token.NewFileSet()
+
+		file, err := parser.ParseFile(fset, "p.go", mutation.MutatedCode, 0)
+		require.NoError(t, err, string(mutation.MutatedCode))
+
+		_, err = (&types.Config{}).Check("p", fset, []*ast.File{file}, nil)
+		assert.NoError(t, err, string(mutation.MutatedCode))
+
+		mutated = append(mutated, string(mutation.MutatedCode))
+	}
+
+	return mutated
+}
+
+func TestGenerateBranchMutations_ClausesThatMustStay(t *testing.T) {
+	code := `package p
+
+func Kind(x any) int {
+	switch x.(type) {
+	case int:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func Recv(c chan int, done chan bool) (int, bool) {
+	select {
+	case v := <-c:
+		return v, true
+	case <-done:
+		return 0, false
+	}
+}
+
+func Drain(c chan int, done chan bool) int {
+	n := 0
+loop:
+	for {
+		select {
+		case <-done:
+			break loop
+		case v := <-c:
+			n += v
+		}
+	}
+
+	return n
+}
+
+func Jump(x any) int {
+	switch x.(type) {
+	case int:
+		goto end
+	}
+
+	return 1
+end:
+	return 0
+}
+
+func Else(a, b int) int {
+	n := 0
+	if a > b {
+		n = 1
+	} /* or else */ else {
+		n = 2
+	}
+
+	return n
+}
+`
+
+	mutated := assertCodeMutantsBuild(t, code)
+	assert.NotEmpty(t, mutated, "the clauses that may go still do")
+}
+
+func TestTerminating(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"return":                          true,
+		"goto end":                        true,
+		"fallthrough":                     true,
+		"break":                           false,
+		"continue":                        false,
+		"panic(1)":                        true,
+		"f(1)":                            false,
+		"x.panic(1)":                      false,
+		"print(1)":                        false,
+		"<-c":                             false,
+		"x := 1":                          false,
+		"{ return }":                      true,
+		"{}":                              false,
+		"{ return; f() }":                 false,
+		"if a { return } else { return }": true,
+		"if a { return }":                 false,
+		"if a { f() } else { return }":    false,
+		"if a { return } else { f() }":    false,
+		"for {}":                          true,
+		"for a {}":                        false,
+		"l: return":                       true,
+		"l: f()":                          false,
+		"switch { case a: return; default: return }":              true,
+		"switch { case a: return }":                               false,
+		"switch { case a: f(); default: return }":                 false,
+		"switch { default: return; case a: f() }":                 false,
+		"switch x.(type) { case int: return; default: panic(1) }": true,
+		"switch x.(type) { case int: return }":                    false,
+		"select { case <-c: return }":                             true,
+		"select { case <-c: f() }":                                false,
+		"select {}":                                               true,
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "p.go", "package p\nfunc f() {\n"+stmt+"\n}\n", 0)
+		require.NoError(t, err, stmt)
+
+		body := file.Decls[0].(*ast.FuncDecl).Body.List
+		assert.Equal(t, want, terminating(body[0]), stmt)
+	}
+}
+
+func TestJumpsOut(t *testing.T) {
+	for body, want := range map[string]bool{
+		"break":                      false,
+		"break loop":                 true,
+		"continue loop":              true,
+		"goto end":                   true,
+		"if a { break loop }":        true,
+		"inner: for { break inner }": false,
+		"f()":                        false,
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "p.go", "package p\nfunc f() {\n"+body+"\n}\n", 0)
+		require.NoError(t, err, body)
+
+		assert.Equal(t, want, jumpsOut(file.Decls[0].(*ast.FuncDecl).Body.List), body)
+	}
 }
