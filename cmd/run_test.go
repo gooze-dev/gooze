@@ -1214,8 +1214,8 @@ func TestRunCmd_DiffCoverage(t *testing.T) {
 		env  string
 		want bool
 	}{
-		{want: true},
-		{env: "false", want: false},
+		{want: false},
+		{env: "true", want: true},
 	} {
 		t.Run(fmt.Sprint(tt.want), func(t *testing.T) {
 			if tt.env != "" {
