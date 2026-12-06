@@ -686,9 +686,10 @@ func firstChange(report m.Report) rpt.Change {
 // namesShown reports whether a view of args shows the names of pseudo-tested
 // functions: a full text summary on Output, or a text file written besides.
 func namesShown(args ViewArgs) bool {
-	if !args.Summary && (args.Format == "" || args.Format == FormatText || args.Format == FormatGitHub) {
+	if !args.Summary && slices.Contains([]ViewFormat{"", FormatText, FormatGitHub}, args.Format) {
 		return true
 	}
 
-	return slices.ContainsFunc(args.Writes, func(write ReportWrite) bool { return write.Format == FormatText })
+	// Equivalent mutant: text sorts last of the formats, so == is >=.
+	return slices.ContainsFunc(args.Writes, func(write ReportWrite) bool { return write.Format == FormatText }) //gooze:ignore comparison
 }

@@ -226,7 +226,10 @@ func TestSummarizeView_PseudoTested(t *testing.T) {
 
 func TestNamesShown(t *testing.T) {
 	assert.True(t, namesShown(ViewArgs{}), "the default text summary")
+	assert.True(t, namesShown(ViewArgs{Format: FormatText}))
 	assert.True(t, namesShown(ViewArgs{Format: FormatGitHub}), "annotations, then the text summary")
+	assert.False(t, namesShown(ViewArgs{Format: FormatCodeClimate}))
+	assert.False(t, namesShown(ViewArgs{Format: FormatMetrics, Writes: []ReportWrite{{Format: FormatCodeClimate}}}))
 	assert.False(t, namesShown(ViewArgs{Summary: true}), "a brief summary lists no function")
 	assert.False(t, namesShown(ViewArgs{Format: FormatSARIF}))
 	assert.True(t, namesShown(ViewArgs{Format: FormatMetrics, Writes: []ReportWrite{{Format: FormatSARIF}, {Format: FormatText}}}), "a text file holds the whole summary")
