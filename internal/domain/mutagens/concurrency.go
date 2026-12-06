@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"slices"
+	"strings"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
@@ -128,13 +129,17 @@ func pairMutation(lock, unlock ast.Stmt, fset *token.FileSet, content []byte, so
 	return concurrencyMutation(deleteRange(deleteRange(content, unlockStart, unlockEnd), lockStart, lockEnd), source)
 }
 
-// locksAgain reports whether stmts lock or unlock receiver, at any depth.
+// locksAgain reports whether stmts lock or unlock receiver, at any depth, or
+// wait on a sync.Cond whose lock it may be (receiver is c.L, the call c.Wait).
 func locksAgain(stmts []ast.Stmt, receiver string, content []byte, fset *token.FileSet) bool {
-	return slices.Contains(lockReceivers(stmts, content, fset), receiver)
+	return slices.ContainsFunc(lockReceivers(stmts, content, fset), func(other string) bool {
+		return other == receiver || strings.HasPrefix(receiver, other+".")
+	})
 }
 
-// lockMethods are the methods that lock or unlock a mutex.
-var lockMethods = map[string]bool{"Lock": true, "Unlock": true, "RLock": true, "RUnlock": true}
+// lockMethods are the methods that lock or unlock a mutex, Wait among them:
+// a sync.Cond's Wait unlocks its lock and locks it again.
+var lockMethods = map[string]bool{"Lock": true, "Unlock": true, "RLock": true, "RUnlock": true, "Wait": true}
 
 // lockReceivers returns the receivers, as code, of the lock and unlock
 // calls in stmts, at any depth.
