@@ -345,8 +345,6 @@ func TestWorkflow_Test_UnsetShardCountSavesReportsInTheBaseDir(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(fx.reports, domain.ShardDirPrefix+"0"))
 }
 
-// withoutTiming drops the wall-clock timing a run adds to its score, which
-// TestWorkflow_Test_ScoresTheRunsTiming checks.
 // withoutTiming leaves out of score what the run measured and compared:
 // tested apart in TestWorkflow_Test_ScoresTheRunsTiming and
 // TestWorkflow_Test_ComparesWithTheStoredResults.
@@ -460,18 +458,18 @@ func TestWorkflow_Test_ComparesWithTheStoredResults(t *testing.T) {
 		estimation domain.Estimation
 	)
 
-	// a.go changed, so the cached run tests it again.
-	changed := fx.a
-	changed.Origin = &rpt.File{ShortPath: "a.go", FullPath: "/p/a.go", Hash: "a2"}
-	mutations := map[string][]m.Mutation{"a.go": {{ID: "a-1", Source: changed, Type: mgen.Arithmetic}, {ID: "a-3", Source: changed, Type: mgen.Arithmetic}}}
-	wf := cachedRunWorkflow(t, []rpt.Source{changed}, mutations, &score, &estimation)
+	// a.go's test changed, so the cached run tests it again.
+	retested := fx.a
+	retested.Test = &rpt.File{Hash: "at2"}
+	mutations := map[string][]m.Mutation{"a.go": {{ID: "a-1", Source: retested, Type: mgen.Arithmetic}, {ID: "a-3", Source: retested, Type: mgen.Arithmetic}}}
+	wf := cachedRunWorkflow(t, []rpt.Source{retested}, mutations, &score, &estimation)
 
 	require.NoError(t, wf.Test(context.Background(), cachedTestArgs(fx.reports)))
 
 	require.NotNil(t, score.SinceStored)
 	assert.Empty(t, score.SinceStored.Killed)
 	assert.Equal(t, 1, score.SinceStored.StillAlive, "a-3 survived before too")
-	assert.Equal(t, 1, score.SinceStored.New, "a-1 was killed")
+	assert.Equal(t, 1, score.SinceStored.NewlySurviving, "a-1 was killed")
 }
 
 func TestWorkflow_Test_ComparesNothingWithoutStoredResults(t *testing.T) {

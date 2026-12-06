@@ -334,8 +334,10 @@ func TestRunReportsHint_Flaky(t *testing.T) {
 
 func TestSinceStoredHint(t *testing.T) {
 	assert.Empty(t, sinceStoredHint(nil))
-	assert.Equal(t, "Since the stored results: 0 survivors killed, 2 still alive, 1 new.",
-		sinceStoredHint(&domain.SinceStored{StillAlive: 2, New: 1}))
+	assert.Equal(t, "Since the stored results: 0 survivors killed, 2 still alive, 1 newly surviving.",
+		sinceStoredHint(&domain.SinceStored{StillAlive: 2, NewlySurviving: 1}))
+	assert.Equal(t, "Since the stored results: 0 survivors killed, 0 still alive, 0 newly surviving; 1 in edited files not compared.",
+		sinceStoredHint(&domain.SinceStored{Edited: 1}))
 
 	killed := func(n int) []domain.Survivor {
 		survivors := make([]domain.Survivor, n)
@@ -346,26 +348,27 @@ func TestSinceStoredHint(t *testing.T) {
 		return survivors
 	}
 
-	assert.Equal(t, "Since the stored results: 1 survivor killed, 0 still alive, 0 new.\nKilled: a.go:1 (arithmetic).",
+	assert.Equal(t, "Since the stored results: 1 survivor killed, 0 still alive, 0 newly surviving.\nKilled: a.go:1 (arithmetic).",
 		sinceStoredHint(&domain.SinceStored{Killed: killed(1)}))
 
 	hint := sinceStoredHint(&domain.SinceStored{Killed: killed(25)})
 	assert.Contains(t, hint, "25 survivors killed")
-	assert.Contains(t, hint, "a.go:10 (arithmetic), and 15 more.")
+	assert.Contains(t, hint, "a.go:10 (arithmetic), and 15 more places.")
 	assert.NotContains(t, hint, "a.go:11")
 
-	assert.Contains(t, sinceStoredHint(&domain.SinceStored{Killed: killed(11)}), "a.go:10 (arithmetic), and 1 more.")
+	assert.Contains(t, sinceStoredHint(&domain.SinceStored{Killed: killed(11)}), "a.go:10 (arithmetic), and 1 more place.")
 
 	hint = sinceStoredHint(&domain.SinceStored{Killed: killed(10)})
 	assert.True(t, strings.HasSuffix(hint, "a.go:10 (arithmetic)."), hint)
 
 	same := domain.Survivor{Path: "a.go", Line: 8, Mutagen: "arithmetic"}
 	other := domain.Survivor{Path: "a.go", Line: 8, Mutagen: "comparison"}
-	assert.Equal(t, "Since the stored results: 4 survivors killed, 0 still alive, 0 new.\nKilled: a.go:8 (arithmetic ×3), a.go:8 (comparison).",
+	assert.Equal(t, "Since the stored results: 4 survivors killed, 0 still alive, 0 newly surviving.\nKilled: a.go:8 (arithmetic ×3), a.go:8 (comparison).",
 		sinceStoredHint(&domain.SinceStored{Killed: []domain.Survivor{same, same, same, other}}), "one place per line and mutagen")
 }
 
 func TestRunReportsHint_SinceStored(t *testing.T) {
-	hint := runReportsHint(domain.MutationScore{SinceStored: &domain.SinceStored{New: 1}, CacheReset: true})
-	assert.True(t, strings.HasPrefix(hint, "Since the stored results:"), hint)
+	hint := runReportsHint(domain.MutationScore{SinceStored: &domain.SinceStored{NewlySurviving: 1}, CacheReset: true})
+	assert.True(t, strings.HasPrefix(hint, "Stored results of files in scope used the cache key"), "the reset explains why files were tested again")
+	assert.Contains(t, hint, "\nSince the stored results:")
 }
