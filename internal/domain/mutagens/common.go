@@ -29,7 +29,8 @@ func replaceRange(content []byte, start, end int, replacement string) []byte {
 		return content
 	}
 
-	mutated := make([]byte, 0, len(content)-(end-start)+len(replacement))
+	// Equivalent mutant: only the capacity, which append grows as it needs.
+	mutated := make([]byte, 0, len(content)-(end-start)+len(replacement)) //gooze:ignore arithmetic
 	mutated = append(mutated, content[:start]...)
 	mutated = append(mutated, []byte(replacement)...)
 	mutated = append(mutated, content[end:]...)
@@ -142,7 +143,8 @@ func opCompiles(op token.Token, hasNil, hasString bool) bool {
 		return false
 	}
 
-	return !hasString || !isArithmeticOp(op) || op == token.ADD
+	// Equivalent mutant: no arithmetic operator sorts ahead of +, so == is <=.
+	return !hasString || !isArithmeticOp(op) || op == token.ADD //gooze:ignore comparison
 }
 
 func isNilIdent(e ast.Expr) bool {
@@ -154,5 +156,6 @@ func isNilIdent(e ast.Expr) bool {
 func isStringLit(e ast.Expr) bool {
 	lit, ok := e.(*ast.BasicLit)
 
-	return ok && lit.Kind == token.STRING
+	// Equivalent mutant: STRING is the last literal kind, so == is >=.
+	return ok && lit.Kind == token.STRING //gooze:ignore comparison
 }
