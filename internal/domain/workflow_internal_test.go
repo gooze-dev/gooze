@@ -191,10 +191,12 @@ func TestWorkflow_Untested_ExactRetestsForeignResults(t *testing.T) {
 	}
 }
 
-// timingOutWorkspace times out its first timeouts runs, then kills.
+// timingOutWorkspace times out its first timeouts runs, then kills; with
+// err it also fails every run.
 type timingOutWorkspace struct {
 	timeouts int
 	runs     int
+	err      error
 }
 
 func (w *timingOutWorkspace) Run(_ context.Context, mutation m.Mutation) (m.Result, error) {
@@ -205,10 +207,27 @@ func (w *timingOutWorkspace) Run(_ context.Context, mutation m.Mutation) (m.Resu
 		status = rpt.Timeout
 	}
 
-	return m.Result{mutation.Type: {{MutationID: mutation.ID, Status: status}}}, nil
+	return m.Result{mutation.Type: {{MutationID: mutation.ID, Status: status}}}, w.err
 }
 
 func (w *timingOutWorkspace) Close(context.Context) {}
+
+func TestRunRetrying_NoRetryAfterAnErrorOrTheEnd(t *testing.T) {
+	mutation := m.Mutation{ID: "a", Type: mgen.Arithmetic}
+	limits := mutantLimits{timeout: time.Minute, retries: 3}
+
+	failing := &timingOutWorkspace{timeouts: 9, err: errors.New("boom")}
+	_, err := runRetrying(context.Background(), failing, mutation, limits)
+	require.Error(t, err)
+	assert.Equal(t, 1, failing.runs, "an error")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	ended := &timingOutWorkspace{timeouts: 9}
+	_, _ = runRetrying(ctx, ended, mutation, limits)
+	assert.Equal(t, 1, ended.runs, "the run ended")
+}
 
 func TestRunRetrying(t *testing.T) {
 	mutation := m.Mutation{ID: "a", Type: mgen.Arithmetic}
