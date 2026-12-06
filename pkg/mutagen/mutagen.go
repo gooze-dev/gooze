@@ -41,7 +41,8 @@ var (
 	// Assignment mutates compound assignments (x += y -> x -= y, x += y -> x = y).
 	Assignment = Type{Name: "assignment", Version: 1}
 	// Branch mutates branch and conditional expressions (if, for, switch conditions).
-	Branch = Type{Name: "branch", Version: 1}
+	// Version 2 also empties the clauses of type switches and selects.
+	Branch = Type{Name: "branch", Version: 2}
 	// Statement deletes statements (assignments, expressions, defer, go, send).
 	Statement = Type{Name: "statement", Version: 1}
 	// Loop mutates loops (boundary conditions, loop body removal, break/continue removal).
@@ -72,7 +73,7 @@ func All() []Mutagen {
 		{Type: Bitwise, Doc: "Mutates bitwise operators (& <-> |, ^ -> &, &^ -> &, << <-> >>).", Default: true},
 		{Type: Increment, Doc: "Swaps increment and decrement statements (x++ <-> x--), except in a for loop's post statement.", Default: true},
 		{Type: Assignment, Doc: "Mutates compound assignments (+= <-> -=, *= <-> /=, %= -> *=, &= <-> |=, ^= -> &=, &^= -> &=, <<= <-> >>=) and turns x op= y into x = y, except in a for loop's post statement.", Default: true},
-		{Type: Branch, Doc: "Inverts and forces if and for conditions, removes if and else blocks and switch case bodies."},
+		{Type: Branch, Doc: "Inverts and forces if and for conditions, removes if and else blocks, and empties the clauses of switches, type switches and selects."},
 		{Type: Statement, Doc: "Deletes statements (assignments, calls, defer, go, channel sends); declarations with := are kept."},
 		{Type: Loop, Doc: "Mutates loops (boundary conditions, body removal, break and continue removal, recursive calls), never so that a loop runs forever."},
 		{Type: Return, Doc: `Replaces each returned value with its type's zero value: an error with nil, a computed number, string or bool with 0, "" or false, a pointer, slice, map, channel, func or interface with nil. It takes the zero of the function's result type, so a custom error becomes nil, and leaves out values already zero, numeric and bool literals (numbers and boolean change those) and recursive calls (loop). Needs type information.`},

@@ -4,10 +4,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
@@ -533,4 +535,59 @@ func TestGenerateBranchMutations_KeepsInitVariablesUsed(t *testing.T) {
 		"if a = b; false {",
 		"if a = b; true {",
 	}, mutantsOf(t, GenerateBranchMutations, "if a = b; a > 0 {\nn = 1\n}"))
+}
+
+func TestGenerateBranchMutations_TypeSwitch(t *testing.T) {
+	body := "var x any = n\nswitch v := x.(type) {\ncase int:\nn = v\ncase string:\ns = v\ndefault:\nn = 0\n}\nswitch x.(type) {\ncase bool:\nn = 1\n}"
+
+	assert.Equal(t, []string{"-n = 1", "_ = v", "_ = v", "_ = v"}, mutantsOf(t, GenerateBranchMutations, body),
+		"each clause's body, default too; v stays used")
+	assertMutantsBuild(t, body)
+}
+
+func TestGenerateBranchMutations_Select(t *testing.T) {
+	body := "select {\ncase v, ok := <-c:\nn = v\n_ = ok\ncase c <- 1:\nn = 2\ncase <-c:\nn = 3\ndefault:\nn = 4\n}"
+
+	assert.Equal(t, []string{"-n = 2", "-n = 3", "-n = 4", "_ = v"}, mutantsOf(t, GenerateBranchMutations, body),
+		"each clause's body, default too; v and ok stay used")
+	assertMutantsBuild(t, body)
+}
+
+// assertMutantsBuild type-checks each branch mutant of body, the body of the
+// function mutantsOf wraps it in.
+func assertMutantsBuild(t *testing.T, body string) {
+	t.Helper()
+
+	code := "package p\n\nfunc f(a, b, n int, s string, c chan int) {\n" + body + "\n}\n"
+
+	for _, mutation := range generateAll(t, GenerateBranchMutations, code) {
+		fset := token.NewFileSet()
+
+		file, err := parser.ParseFile(fset, "p.go", mutation.MutatedCode, 0)
+		require.NoError(t, err)
+
+		_, err = (&types.Config{}).Check("p", fset, []*ast.File{file}, nil)
+		assert.NoError(t, err, string(mutation.MutatedCode))
+	}
+}
+
+func TestGenerateBranchMutations_ClauseNames(t *testing.T) {
+	body := "var x any = n\nswitch Val := x.(type) {\ncase int:\nn = Val\ncase bool:\n}\nselect {\ncase _, ok := <-c:\nb = 1\n_ = ok\ncase n = <-c:\nb = n\n}"
+
+	assert.Equal(t, []string{"-b = 1", "-b = n", "_ = Val"}, mutantsOf(t, GenerateBranchMutations, body),
+		"Val stays used, ok but not _, nothing that = only assigns; an empty clause has no mutant")
+	assertMutantsBuild(t, body)
+}
+
+func TestGenerateBranchMutations_IfElseMutantsBuild(t *testing.T) {
+	body := "if a > b {\nn = 1\n} else {\nn = 2\n}"
+
+	assert.Equal(t, []string{
+		"; n = 2; ", // the else block takes the if's place
+		"if !(a > b) {",
+		"if false {",
+		"if true {",
+		"}", // the else block goes
+	}, mutantsOf(t, GenerateBranchMutations, body))
+	assertMutantsBuild(t, body)
 }

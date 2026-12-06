@@ -1,6 +1,7 @@
 package mutagens
 
 import (
+	"bytes"
 	"go/ast"
 	"go/token"
 
@@ -13,7 +14,7 @@ import (
 // an if statement's condition is inverted and forced true and false, its
 // block and its else block are removed; a for loop's condition is inverted
 // and forced false (forcing it true would loop until the test times out);
-// each case body of a switch is removed.
+// each case body of a switch, a type switch or a select is removed.
 func GenerateBranchMutations(n ast.Node, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
 	switch stmt := n.(type) {
 	case *ast.IfStmt:
@@ -24,6 +25,10 @@ func GenerateBranchMutations(n ast.Node, fset *token.FileSet, content []byte, so
 		}
 	case *ast.SwitchStmt:
 		return mutateSwitchStatement(stmt, fset, content, source)
+	case *ast.TypeSwitchStmt:
+		return mutateTypeSwitch(stmt, fset, content, source)
+	case *ast.SelectStmt:
+		return mutateSelect(stmt, fset, content, source)
 	}
 
 	return nil
@@ -123,7 +128,8 @@ func replaceIfWithElse(stmt *ast.IfStmt, fset *token.FileSet, content []byte, of
 	}
 
 	elseContent := extractElseContent(stmt.Else, fset, content, elseOffset, endOffset)
-	if elseContent == "" {
+	// Equivalent mutant: no text sorts before "", so == is <=.
+	if elseContent == "" { //gooze:ignore comparison
 		return nil
 	}
 
@@ -147,7 +153,9 @@ func extractBlockBody(block *ast.BlockStmt, fset *token.FileSet, content []byte)
 	bodyStart, ok1 := offsetForPos(fset, block.Lbrace)
 
 	bodyEnd, ok2 := offsetForPos(fset, block.Rbrace)
-	if ok1 && ok2 {
+	// Equivalent mutant: both braces are in the file, so neither lookup
+	// fails.
+	if ok1 && ok2 { //gooze:ignore logical
 		return string(content[bodyStart+1 : bodyEnd])
 	}
 
@@ -181,75 +189,111 @@ func removeElseBlock(stmt *ast.IfStmt, fset *token.FileSet, content []byte, sour
 		return nil
 	}
 
-	// Find the "else" keyword position (between if block end and else block start)
-	// We need to remove from after the if block's closing } to the end of else block
-	elseKeywordStart := ifEndOffset
-	for elseKeywordStart < len(content) && content[elseKeywordStart] != 'e' {
-		elseKeywordStart++
-	}
+	// Remove from the else keyword, after the if block's }, to the end of
+	// the else block.
+	elseKeyword := ifEndOffset + bytes.Index(content[ifEndOffset:], []byte("else"))
 
-	mutated := replaceRange(content, elseKeywordStart, elseEndOffset, "")
+	mutated := replaceRange(content, elseKeyword, elseEndOffset, "")
 
 	return []m.Mutation{branchMutation(mutated, source)}
 }
 
-// mutateSwitchStatement creates mutations for switch statements and their cases.
+// mutateSwitchStatement empties the body of each clause of a switch.
 func mutateSwitchStatement(stmt *ast.SwitchStmt, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
 	var mutations []m.Mutation
 
-	// Mutate each case clause
-	if stmt.Body != nil {
-		for _, caseStmt := range stmt.Body.List {
-			if clause, ok := caseStmt.(*ast.CaseClause); ok {
-				mutations = append(mutations, mutateCaseClause(clause, fset, content, source)...)
-			}
+	for _, s := range stmt.Body.List {
+		if clause, ok := s.(*ast.CaseClause); ok {
+			mutations = append(mutations, emptyClause(clause.Colon, clause.Body, nil, fset, content, source)...)
 		}
 	}
 
 	return mutations
 }
 
-// mutateCaseClause creates mutations for individual case clauses.
-func mutateCaseClause(clause *ast.CaseClause, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
-	var mutations []m.Mutation
+// mutateTypeSwitch empties the body of each clause of a type switch. A
+// variable the switch binds must be used in some clause, so an emptied body
+// keeps it used.
+func mutateTypeSwitch(stmt *ast.TypeSwitchStmt, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
+	var keep []string
 
-	// Remove the entire case clause (body)
-	if len(clause.Body) > 0 {
-		mutations = append(mutations, removeCaseBody(clause, fset, content, source)...)
+	if assign, ok := stmt.Assign.(*ast.AssignStmt); ok {
+		keep = usedNames(assign.Lhs)
 	}
 
-	// For non-default cases with expressions, we could mutate the case values
-	// but that's complex and overlaps with other mutation types
+	var mutations []m.Mutation
+
+	for _, s := range stmt.Body.List {
+		if clause, ok := s.(*ast.CaseClause); ok {
+			mutations = append(mutations, emptyClause(clause.Colon, clause.Body, keep, fset, content, source)...)
+		}
+	}
 
 	return mutations
 }
 
-// removeCaseBody creates a mutation that removes the case body.
-func removeCaseBody(clause *ast.CaseClause, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
-	if len(clause.Body) == 0 {
+// mutateSelect empties the body of each communication clause of a select;
+// what a clause declares, as v, ok := <-c, stays used.
+func mutateSelect(stmt *ast.SelectStmt, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
+	var mutations []m.Mutation
+
+	for _, s := range stmt.Body.List {
+		clause, ok := s.(*ast.CommClause)
+		if !ok {
+			continue
+		}
+
+		var keep []string
+		// Equivalent mutant: a clause assigns with = or :=, and nothing sorts
+		// after :=, so == is >=.
+		if assign, ok := clause.Comm.(*ast.AssignStmt); ok && assign.Tok == token.DEFINE { //gooze:ignore comparison
+			keep = usedNames(assign.Lhs)
+		}
+
+		mutations = append(mutations, emptyClause(clause.Colon, clause.Body, keep, fset, content, source)...)
+	}
+
+	return mutations
+}
+
+// usedNames returns the names of exprs that must stay used: every identifier
+// but _.
+func usedNames(exprs []ast.Expr) []string {
+	var names []string
+
+	for _, expr := range exprs {
+		if id, ok := expr.(*ast.Ident); ok && id.Name != "_" {
+			names = append(names, id.Name)
+		}
+	}
+
+	return names
+}
+
+// emptyClause replaces the body of a clause, after its colon, with a use of
+// each name of keep, or nothing.
+func emptyClause(colon token.Pos, body []ast.Stmt, keep []string, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
+	if len(body) == 0 {
 		return nil
 	}
 
-	// Find the colon after case/default keyword
-	colonPos := clause.Colon
-	colonOffset, ok1 := offsetForPos(fset, colonPos)
-
-	// Find the end of the case body
-	lastStmt := clause.Body[len(clause.Body)-1]
-	endPos := lastStmt.End()
-	endOffset, ok2 := offsetForPos(fset, endPos)
-
-	if !ok1 || !ok2 {
+	start, ok := offsetForPos(fset, colon)
+	if !ok {
 		return nil
 	}
 
-	// Replace case body with empty body (keep the colon, remove statements)
-	// Move to position after colon
-	bodyStart := colonOffset + 1
+	end, ok := offsetForPos(fset, body[len(body)-1].End())
+	// Equivalent mutant: a statement of the file always has an offset.
+	if !ok { //gooze:ignore unary
+		return nil
+	}
 
-	mutated := replaceRange(content, bodyStart, endOffset, "")
+	uses := ""
+	for _, name := range keep {
+		uses += "\n_ = " + name
+	}
 
-	return []m.Mutation{branchMutation(mutated, source)}
+	return []m.Mutation{branchMutation(replaceRange(content, start+1, end, uses), source)}
 }
 
 // invertCondition returns a mutation of cond for each replacement: "!"
@@ -259,7 +303,8 @@ func invertCondition(cond ast.Expr, fset *token.FileSet, content []byte, source 
 	offset, ok1 := offsetForPos(fset, cond.Pos())
 
 	endOffset, ok2 := offsetForPos(fset, cond.End())
-	if !ok1 || !ok2 {
+	// Equivalent mutant: both positions are in the file, so neither lookup fails.
+	if !ok1 || !ok2 { //gooze:ignore logical
 		return nil
 	}
 
