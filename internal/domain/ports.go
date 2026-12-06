@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"os"
 
@@ -101,6 +102,13 @@ type ExprTypes interface {
 	// CallFacts returns, by span, the mutants of each call of file that build
 	// (see CallFact).
 	CallFacts(ctx context.Context, file string) map[Span]CallFact
+	// FixedStrings returns the spans of the string literals of file no mutant
+	// may change: those of a constant indexed or sliced, or whose len is an
+	// array's length, a constant or a divisor.
+	FixedStrings(ctx context.Context, file string) map[Span]bool
+	// ConstantValues returns, by span, the values of the named constants of
+	// file that are case values or composite keys.
+	ConstantValues(ctx context.Context, file string) map[Span]constant.Value
 }
 
 // GoFileAdapter encapsulates Go-specific parsing and scope-detection logic so

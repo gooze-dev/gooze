@@ -1,9 +1,15 @@
 package domain_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/stretchr/testify/assert"
 
@@ -234,4 +240,84 @@ func TestMutagen_BodyCountsOnlyImports(t *testing.T) {
 	src := "package p\n\nimport \"strings\"\n\nfunc Global() int {\n\treturn client.Do()\n}\n\nfunc Up(s string) string {\n\treturn strings.ToUpper(s)\n}\n"
 
 	assert.Len(t, streamWithTypes(t, src, false, mgen.Body), 2, "client is declared in another file, not imported; Up holds strings' one use")
+}
+
+// stringConstsSrc has string constants whose literals a mutant can't change
+// without breaking the build, and ones it can.
+const stringConstsSrc = `package p
+
+type Kind string
+
+const (
+	sep   = "/"
+	none  = ""
+	greet = "hi"
+	pre   = "pre"
+	n     = len("xyz")
+
+	KNone Kind = ""
+	KA    Kind = "a"
+)
+
+var (
+	first = sep[0]
+	arr   [len("abc")]int
+	third = arr[2]
+	last  = [n]int{}[2]
+	byKey = map[string]int{none: 0, "y": 1}
+)
+
+func Div(x int) int { return x / len("ab") }
+
+func Name(s string) int {
+	switch s {
+	case none:
+		return 0
+	case "x":
+		return 1
+	}
+
+	return 2
+}
+
+func Of(k Kind) int {
+	switch k {
+	case KNone:
+		return 0
+	case "b":
+		return 1
+	}
+
+	return 2
+}
+
+func Lit() (byte, byte) { return ("abc")[2], ("a" + "bc")[2] }
+
+func Greet(s string) string { return greet + s[len(pre):] }
+`
+
+func TestMutagen_StringsKeepsConstantsThatMustStay(t *testing.T) {
+	var lines []string
+
+	for _, mutation := range streamWithTypes(t, stringConstsSrc, true, mgen.Strings) {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "p.go", mutation.MutatedCode, 0)
+		require.NoError(t, err)
+
+		line := strings.TrimSpace(strings.Split(string(mutation.MutatedCode), "\n")[mutation.Line-1])
+		_, err = (&types.Config{}).Check("p", fset, []*ast.File{file}, nil)
+		assert.NoError(t, err, "builds: %s", line)
+
+		lines = append(lines, line)
+	}
+
+	assert.Contains(t, lines, `greet = ""`, "greet is only concatenated")
+	assert.Contains(t, lines, `pre   = ""`, "s[len(pre):] builds whatever pre is")
+	assert.Contains(t, lines, `KA    Kind = ""`, "no case or key holds KA")
+}
+
+func TestMutagen_NumbersSkipsDuplicateCasesThroughConstants(t *testing.T) {
+	src := "package p\n\nconst one = 1\n\nfunc Kind(n int) int {\n\tswitch n {\n\tcase one:\n\t\treturn 1\n\tcase 2:\n\t\treturn 2\n\t}\n\n\treturn 0\n}\n"
+
+	assert.NotContains(t, changedLines(streamWithTypes(t, src, true, mgen.Numbers)), "case 1:", "2 -> 1 would duplicate case one")
 }

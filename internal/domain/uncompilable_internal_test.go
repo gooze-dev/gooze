@@ -112,10 +112,10 @@ func TestDuplicatesCase(t *testing.T) {
 
 	for mutated, want := range cases {
 		at := firstDifference(content, []byte(mutated))
-		assert.Equal(t, want, duplicatesCase(values, at, content, []byte(mutated)), mutated)
+		assert.Equal(t, want, duplicatesCase(values, at, content, []byte(mutated), nil), mutated)
 	}
 
-	assert.False(t, duplicatesCase(values, 1, []byte("7;1"), []byte("7:1")), "a change outside the values")
+	assert.False(t, duplicatesCase(values, 1, []byte("7;1"), []byte("7:1"), nil), "a change outside the values")
 }
 
 func TestBuildChecks_BreaksBuild(t *testing.T) {
