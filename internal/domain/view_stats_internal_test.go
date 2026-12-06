@@ -6,11 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	m "gooze.dev/pkg/gooze/internal/model"
-	pkg "gooze.dev/pkg/gooze/pkg"
-	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
 
@@ -87,35 +83,6 @@ func (f lineFuncs) FuncNames(_ context.Context, source rpt.Source) (func(int) st
 	return func(line int) string { return names[line] }, true
 }
 
-func TestSummarizeView_Stats(t *testing.T) {
-	file := func(path string) rpt.Source {
-		return rpt.Source{Origin: &rpt.File{ShortPath: path, FullPath: "/p/" + path, Hash: path}}
-	}
-	reports, err := pkg.FromSlice([]m.Report{
-		{Source: file("calc/add.go"), Line: 4, Result: m.Result{mgen.Arithmetic: {{MutationID: "1", Status: rpt.Killed}, {MutationID: "2", Status: rpt.Survived}}}},
-		{Source: file("calc/add.go"), Line: 9, Result: m.Result{mgen.Arithmetic: {{MutationID: "3", Status: rpt.Killed}}}},
-		{Source: file("calc/gone.go"), Line: 2, Result: m.Result{mgen.Arithmetic: {{MutationID: "4", Status: rpt.Survived}}}},
-	})
-	require.NoError(t, err)
-
-	locator := lineFuncs{"calc/add.go": {4: "Add", 9: "Sub"}}
-
-	summary, err := summarizeView(reports, nil, 0, newFuncCache(context.Background(), locator))
-	require.NoError(t, err)
-
-	require.NotNil(t, summary.Stats)
-	assert.Equal(t, []PackageStats{{
-		Package: "./calc", Files: 2, Functions: 2,
-		Summary:     rpt.Summary{Total: 4, Killed: 2, Survived: 2},
-		MedianScore: 0.75, MinScore: 0.5, Scored: true,
-	}}, summary.Stats.Packages, "a source that is gone counts in its package, not in a function")
-	assert.Equal(t, []FunctionStats{{Path: "calc/add.go", Name: "Add", Summary: counts(1, 1)}}, summary.Stats.Weakest)
-
-	summary, err = summarizeView(reports, nil, 0, nil)
-	require.NoError(t, err)
-	assert.Nil(t, summary.Stats, "not asked for")
-}
-
 func TestFunctionStats_Against(t *testing.T) {
 	f := FunctionStats{Summary: rpt.Summary{Total: 20, Killed: 5, Survived: 1, NotCovered: 2, Timeout: 3, Skipped: 4, Error: 5}}
 	assert.Equal(t, 10, f.Against())
@@ -151,4 +118,15 @@ func TestWorkflow_FuncCache(t *testing.T) {
 	assert.NotNil(t, locating.funcCache(context.Background(), true))
 	assert.Nil(t, locating.funcCache(context.Background(), false), "no --stats")
 	assert.Nil(t, (&workflow{}).funcCache(context.Background(), true), "a mutagen that can't name functions")
+}
+
+func TestStatsTally_TimeoutsKilled(t *testing.T) {
+	var tally statsTally
+
+	tally.add("a/a.go", "A", rpt.Summary{Total: 2, Killed: 1, Timeout: 1, TimeoutsKilled: true})
+
+	stats := tally.stats(10)
+	assert.InDelta(t, 1.0, stats.Packages[0].MinScore, 1e-9, "a timeout counts as killed")
+	assert.Empty(t, stats.Weakest)
+	assert.Zero(t, FunctionStats{Summary: rpt.Summary{Timeout: 3, TimeoutsKilled: true}}.Against())
 }

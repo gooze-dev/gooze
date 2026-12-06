@@ -155,7 +155,7 @@ func (w *workflow) showScope(ctx context.Context, args ViewArgs) (MutationScore,
 // changed lines named in the score of a --diff run's reports, survivors per
 // line when asked for, and a hint when there are none.
 func summarizeScope(reports pkg.FileSpill[m.Report], args ViewArgs, selection rpt.Selection, funcs *funcCache) (ReportSummary, error) {
-	summary, err := summarizeView(reports, args.Paths, args.Slowest, funcs)
+	summary, err := summarizeView(reports, summaryOptions{paths: args.Paths, slowest: args.Slowest, funcs: funcs, timeoutsKilled: args.Thresholds.TimeoutsKilled})
 	if err != nil {
 		return ReportSummary{}, fmt.Errorf("summarize reports: %w", err)
 	}
@@ -315,13 +315,23 @@ func noReportsError(dir m.Path) error {
 	return WithExitCode(m.ExitNoReports, fmt.Errorf("no reports directory at %s; run `gooze run` first, or pass -o with the reports directory", dir))
 }
 
-// summarizeView counts the results of the reports matching paths per file and
-// collects their survivors and the slowest mutants, at most slowest of them.
-func summarizeView(reports pkg.FileSpill[m.Report], paths []m.Path, slowest int, funcs *funcCache) (ReportSummary, error) {
-	view := viewTally{files: map[string]*FileSummary{}, slowest: slowest, funcs: funcs}
+// summaryOptions shape what summarizeView collects.
+type summaryOptions struct {
+	paths   []m.Path   // the reports to count, all when empty
+	slowest int        // how many slowest mutants to list
+	funcs   *funcCache // names functions for --stats; nil without
+	// timeoutsKilled counts timed-out mutations as killed in the statistics,
+	// as threshold.timeouts: killed does in the score.
+	timeoutsKilled bool
+}
+
+// summarizeView counts the results of the reports matching opts.paths per
+// file and collects their survivors, the slowest mutants and the statistics.
+func summarizeView(reports pkg.FileSpill[m.Report], opts summaryOptions) (ReportSummary, error) {
+	view := viewTally{files: map[string]*FileSummary{}, slowest: opts.slowest, funcs: opts.funcs, timeoutsKilled: opts.timeoutsKilled}
 
 	err := reports.Range(func(_ uint64, report m.Report) error {
-		if matchesPaths(report.Source, paths) {
+		if matchesPaths(report.Source, opts.paths) {
 			view.add(report)
 		}
 
@@ -342,7 +352,7 @@ func summarizeView(reports pkg.FileSpill[m.Report], paths []m.Path, slowest int,
 	sortByLocation(summary.Survivors)
 	sortByLocation(summary.BuildErrors)
 
-	if funcs != nil {
+	if opts.funcs != nil {
 		summary.Stats = view.stats.stats(weakestFunctions)
 	}
 
@@ -356,6 +366,8 @@ type viewTally struct {
 	stats   statsTally
 	slowest int
 	funcs   *funcCache // nil: no --stats
+	// timeoutsKilled counts timed-out mutations as killed in the statistics.
+	timeoutsKilled bool
 }
 
 // add counts report in its file, the score, the failures, the slowest
@@ -385,6 +397,7 @@ func (v *viewTally) add(report m.Report) {
 	}
 
 	if v.funcs != nil {
+		counts.TimeoutsKilled = v.timeoutsKilled
 		v.stats.add(key, v.funcs.name(report.Source, line), counts)
 	}
 }
