@@ -228,7 +228,8 @@ type mixed interface{ int | *point }
 
 type nums interface{ ~int | ~string }
 
-func G[P *point | *id, Q ptrs, M mixed, O nums, E interface{ nums }](p P, q Q, m M, o O, x E) {
+func G[P *point | *id, Q ptrs, M mixed, O nums, E interface{ nums }, R interface{ ptrs }](p P, q Q, m M, o O, x E, r R) {
+	_ = r == r
 	_ = p == p
 	_ = q == q
 	_ = m == m
@@ -270,7 +271,7 @@ func F[T comparable, N ~int | ~float64](a, b point, p *int, n id, f float64, c c
 		assert.False(t, unordered[spanIn(t, src, expr, strings.Fields(expr)[0])], "%s: ordered or ordered by its constraint", expr)
 	}
 
-	for _, expr := range []string{"p == p", "q == q", "m == m"} {
+	for _, expr := range []string{"p == p", "q == q", "m == m", "r == r"} {
 		assert.True(t, unordered[spanIn(t, src, expr, strings.Fields(expr)[0])], "%s: a term of its constraint has no order", expr)
 	}
 }
