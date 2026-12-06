@@ -179,11 +179,17 @@ func (c *buildChecks) keepBuilding(mutationType mgen.Type, mutations []m.Mutatio
 
 	mutations = dropStringOps(mutationType, mutations, n, fset, content, c.typed.strings)
 	mutations = slices.DeleteFunc(mutations, func(mutation m.Mutation) bool {
-		return c.breaksBuild(content, mutation.MutatedCode) || mutationType == mgen.Branch && c.reads.removesLastRead(content, mutation.MutatedCode)
+		return c.breaksBuild(content, mutation.MutatedCode) || mutationType == mgen.Branch && c.removesLastRead(n, fset, content, mutation.MutatedCode)
 	})
 	c.skipped[mutationType.Name] += before - len(mutations)
 
 	return mutations
+}
+
+// removesLastRead reports whether mutated, a branch mutant of n, removes the
+// last read of a variable, label or import (see readIndex.removesLastRead).
+func (c *buildChecks) removesLastRead(n ast.Node, fset *token.FileSet, content, mutated []byte) bool {
+	return n != nil && c.reads.removesLastRead(fset.Position(n.Pos()).Offset, fset.Position(n.End()).Offset, content, mutated)
 }
 
 // breaksBuild reports whether mutated, a change of content, makes a divisor
