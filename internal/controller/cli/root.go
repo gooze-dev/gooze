@@ -1,9 +1,10 @@
-// Package cmd provides the root command and CLI setup for gooze.
-package cmd
+// Package cli provides the root command and CLI setup for gooze.
+package cli
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,26 +14,33 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	configcmd "gooze.dev/pkg/gooze/cmd/config"
-	"gooze.dev/pkg/gooze/cmd/report"
-	"gooze.dev/pkg/gooze/internal/adapter"
-	"gooze.dev/pkg/gooze/internal/adapter/gocache"
 	"gooze.dev/pkg/gooze/internal/controller"
+	configcmd "gooze.dev/pkg/gooze/internal/controller/cli/config"
+	"gooze.dev/pkg/gooze/internal/controller/cli/report"
 	"gooze.dev/pkg/gooze/internal/domain"
 	m "gooze.dev/pkg/gooze/internal/model"
 	"gooze.dev/pkg/gooze/pkg/config"
 )
 
-var goFileAdapter domain.GoFileAdapter
-var sourceFSAdapter domain.SourceFSAdapter
-var reportStore domain.ReportStore
-var testAdapter domain.TestRunnerAdapter
-var ociRegistry domain.OCIRegistry
-var orchestrator domain.Orchestrator
-var mutagen domain.Mutagen
 var workflow domain.Workflow
 var publisher domain.ReportPublisher
 var ui controller.UI
+
+// Deps are what the commands run on: the domain's services wired on the
+// adapters, and the few system facts the commands read. main builds them.
+type Deps struct {
+	Workflow       domain.Workflow
+	Publisher      domain.ReportPublisher
+	ReleaseChecker domain.ReleaseChecker
+	// GoFlags returns the flags the go command reads from GOFLAGS.
+	GoFlags func(ctx context.Context) string
+	// MemoryLimitEnforced reports whether this system enforces
+	// run.mutation_memory.
+	MemoryLimitEnforced bool
+	// ServeCacheProg serves the go command as its GOCACHEPROG, reading the
+	// shared cache and writing gooze's own layer.
+	ServeCacheProg func(in io.Reader, out io.Writer, shared, layer string) error
+}
 
 // Logging flags.
 var verboseFlag bool
@@ -53,41 +61,39 @@ var excludePatterns []string
 func init() {
 	configureRootFlags(rootCmd)
 
-	// Initialize shared dependencies.
 	ui = controller.NewUI(rootCmd, controller.IsTTY(os.Stdout))
-	goFileAdapter = adapter.NewLocalGoFileAdapter()
-	localSourceFS := adapter.NewLocalSourceFSAdapter()
-	sourceFSAdapter = localSourceFS
-	reportStore = adapter.NewReportStore()
-	localTestAdapter := adapter.NewLocalTestRunnerAdapter()
-	testAdapter = localTestAdapter
-	ociRegistry = adapter.NewORASRegistry()
-	orchestrator = domain.NewOrchestrator(sourceFSAdapter, testAdapter)
-	exprTypes := adapter.NewExprTypes()
-	mutagen = domain.NewMutagen(goFileAdapter, sourceFSAdapter, adapter.NewUnifiedDiffer(), domain.WithExprTypes(exprTypes))
-	workflow = domain.NewWorkflow(
-		sourceFSAdapter,
-		reportStore,
-		ui,
-		orchestrator,
-		mutagen,
-		domain.WithChangeDetector(adapter.NewGitChangeDetector()),
-		domain.WithBuildCache(gocache.New(), adapter.BuildEnvs{localTestAdapter, exprTypes}),
-		domain.WithTestFlags(localTestAdapter),
-		domain.WithBuildTags(adapter.BuildTagSetters{localSourceFS, exprTypes}),
-	)
-	publisher = domain.NewReportPublisher(ociRegistry, reportStore)
-	releaseChecker = adapter.NewModuleProxyReleaseChecker()
+}
 
-	rootCmd.AddCommand(report.New(report.Deps{
+// UI returns the user interface the commands report to, for main to wire
+// the workflow with.
+func UI() controller.UI {
+	return ui
+}
+
+// setup gives the commands deps and adds those built on them to root.
+func setup(root *cobra.Command, deps Deps) {
+	useDeps(deps)
+	addCommands(root)
+}
+
+// useDeps gives the commands deps.
+func useDeps(deps Deps) {
+	workflow, publisher, releaseChecker = deps.Workflow, deps.Publisher, deps.ReleaseChecker
+	goFlags, memoryLimitEnforced, serveCacheProg = deps.GoFlags, deps.MemoryLimitEnforced, deps.ServeCacheProg
+}
+
+// addCommands adds to root the commands built on the deps: report, config
+// and the cache program. They bind their flags to the config once.
+func addCommands(root *cobra.Command) {
+	root.AddCommand(report.New(report.Deps{
 		Workflow:  workflow,
 		Publisher: publisher,
 		OutputKey: config.KeyOutput,
 	}))
 
-	rootCmd.AddCommand(newCacheProgCmd())
+	root.AddCommand(newCacheProgCmd())
 
-	rootCmd.AddCommand(configcmd.New(configcmd.Deps{
+	root.AddCommand(configcmd.New(configcmd.Deps{
 		EnvPrefix: envPrefix,
 		FlagKeys: map[string]string{
 			outputFlagName:    config.KeyOutput,
@@ -194,10 +200,19 @@ func bindFlagToConfig(flag *pflag.Flag, key string) {
 	cobra.CheckErr(viper.BindPFlag(key, flag))
 }
 
-// Execute adds all child commands to the root command and sets flags appropriately.
-// This is called by main.main(). It only needs to happen once to the rootCmd.
-func Execute() {
+// Execute gives the commands deps, runs the one the arguments name and
+// returns the code the process exits with. main calls it once.
+func Execute(deps Deps) int {
+	setup(rootCmd, deps)
+
+	return int(execute())
+}
+
+// execute runs the root command and returns its exit code.
+func execute() m.ExitCode {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	err := rootCmd.ExecuteContext(ctx)
 
 	// Root's PersistentPreRunE silences usage once cobra accepted the flags
@@ -206,12 +221,8 @@ func Execute() {
 	code := exitCode(ctx, err, !rootCmd.SilenceUsage)
 
 	printUpdateNotice(ctx, rootCmd.ErrOrStderr())
-	stop()
 
-	// Equivalent: exit codes are never negative, so != is >.
-	if code != m.ExitOK { //gooze:ignore comparison
-		os.Exit(int(code))
-	}
+	return code
 }
 
 func parsePaths(args []string) []m.Path {
