@@ -16,9 +16,13 @@ const returnsSrc = `package p
 
 import (
 	"errors"
+	"strconv"
 	"strings"
+	"time"
 	"unsafe"
 )
+
+var wait = time.Second
 
 type id int
 
@@ -74,16 +78,26 @@ func On() bool { return on }
 func Off() bool { return off }
 func Neg() int { return neg }
 func Sum() int { s := 0; s += 2; return s }
+func Redeclared(s string) (int, error) { n, err := strconv.Atoi(s); _ = n; m, err := strconv.Atoi(s); _ = m; return m, err }
+func next(n *node) *node { if n == nil { return nil }; return next(n.next) }
+var handler = func(n int) int { return n }
+func noBody() int
 func each(f func(rune) rune, s string) string { return s }
 func Title(s string) string { prev := ' '; return each(func(r rune) rune { if prev == ' ' { prev = r }; return r }, s) }
 `
 
-// dotSrc uses strings only through a dot import.
+// dotSrc uses strings only through a dot import, and time's String method
+// through a value of the other file, which doesn't use the dot import.
 const dotSrc = `package p
 
-import . "strings"
+import (
+	. "strings"
+	. "time"
+)
 
 func Up(s string) string { return ToUpper(s) }
+func Wait() string { return wait.String() }
+func Clock() any { return Now() }
 `
 
 func TestExprTypes_ReturnZeros(t *testing.T) {
@@ -105,11 +119,18 @@ func TestExprTypes_ReturnZeros(t *testing.T) {
 		"On":          "false",
 		"Neg":         "0",
 		"Sum":         "0",
+		"next":        "nil",
 	} {
 		assert.Equal(t, want, zero(fn, 0), fn)
 	}
 
 	assert.Equal(t, "0", zero("Wrapped", 0))
+	assert.Equal(t, "0", zero("Redeclared", 0))
+	assert.NotContains(t, zeros, lastResultSpans(t, returnsSrc, "Redeclared")[1], "err's only read: := redeclaring it doesn't read it")
+
+	handler := strings.Index(returnsSrc, "var handler")
+	handler += strings.Index(returnsSrc[handler:], "return n }")
+	assert.Equal(t, "0", zeros[domain.Span{Start: handler + len("return "), End: handler + len("return n")}], "a package-level function literal")
 	assert.Equal(t, "nil", zero("Wrapped", 1))
 
 	for fn, why := range map[string]string{
@@ -136,6 +157,7 @@ func TestExprTypes_ReturnZeros(t *testing.T) {
 
 	dotZeros := types.ReturnZeros(context.Background(), filepath.Join(dir, "dot.go"))
 	assert.NotContains(t, dotZeros, lastResultSpans(t, dotSrc, "Up")[0], "the dot import's only use")
+	assert.NotContains(t, dotZeros, lastResultSpans(t, dotSrc, "Clock")[0], "a method name doesn't use the dot import")
 }
 
 // lastResultSpans returns the spans of the results of the last return

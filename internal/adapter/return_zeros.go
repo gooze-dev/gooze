@@ -30,16 +30,35 @@ func addReturnZeros(fset *token.FileSet, files []*ast.File, info *types.Info, ex
 
 	for _, file := range files {
 		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-
-			if obj, ok := info.Defs[fn.Name].(*types.Func); ok {
-				z.function(fn.Body, obj.Signature(), obj)
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if obj, ok := info.Defs[d.Name].(*types.Func); ok && d.Body != nil {
+					z.function(d.Body, obj.Signature(), obj)
+				}
+			case *ast.GenDecl:
+				z.literals(d)
 			}
 		}
 	}
+}
+
+// literals records the results of the return statements of the function
+// literals of a package-level declaration, as var handler = func() error.
+func (z returnZeros) literals(decl *ast.GenDecl) {
+	ast.Inspect(decl, func(n ast.Node) bool {
+		lit, ok := n.(*ast.FuncLit)
+		if !ok {
+			return true
+		}
+
+		if sig, ok := z.info.Types[lit].Type.(*types.Signature); ok {
+			z.function(lit.Body, sig, nil)
+		}
+
+		// Equivalent mutant: function records the literals inside, and
+		// recording them again changes nothing.
+		return false //gooze:ignore boolean
+	})
 }
 
 // function records the results of the return statements of body, a function
@@ -123,10 +142,19 @@ func (z returnZeros) otherMutagens(expr ast.Expr, self types.Object) bool {
 		return z.info.Uses[e] == types.Universe.Lookup("true") || z.info.Uses[e] == types.Universe.Lookup("false")
 	case *ast.CallExpr:
 		id, ok := e.Fun.(*ast.Ident)
-		return ok && self != nil && z.info.Uses[id] == self
+		return ok && self != nil && z.info.Uses[id] == self && loopMutates(self)
 	default:
 		return false
 	}
+}
+
+// loopMutates reports whether the loop mutagen replaces the recursive calls
+// of fn, a function called by name, so not a method, with a result: when it
+// returns a predeclared number.
+func loopMutates(fn types.Object) bool {
+	basic, ok := fn.Type().(*types.Signature).Results().At(0).Type().(*types.Basic)
+
+	return ok && has(basic, types.IsNumeric)
 }
 
 // zeroOf returns the zero value, as code, of a result of type t: nil for an
@@ -197,7 +225,8 @@ func readKey(fset *token.FileSet, id *ast.Ident, obj types.Object, dots map[dotI
 		}
 	}
 
-	if obj == nil || obj.Pkg() == nil {
+	// Only a package-level name uses a dot import, not a method or field.
+	if obj == nil || obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() {
 		return nil
 	}
 
@@ -245,8 +274,8 @@ func dotImports(fset *token.FileSet, files []*ast.File) map[dotImport]bool {
 	return dots
 }
 
-// writtenIdents returns the identifiers that files assign to with =, as an
-// assignment or a range.
+// writtenIdents returns the identifiers that files assign to with = or :=,
+// in an assignment or a range.
 func writtenIdents(files []*ast.File) map[*ast.Ident]bool {
 	written := map[*ast.Ident]bool{}
 	write := func(exprs ...ast.Expr) {
@@ -261,9 +290,9 @@ func writtenIdents(files []*ast.File) map[*ast.Ident]bool {
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch stmt := n.(type) {
 			case *ast.AssignStmt:
-				// Equivalent mutant: := is the one assignment token above =,
-				// and its targets are definitions, not uses.
-				if stmt.Tok == token.ASSIGN { //gooze:ignore comparison
+				switch stmt.Tok { //nolint:exhaustive // the other tokens read their target
+				// := redeclaring a name doesn't read it either.
+				case token.ASSIGN, token.DEFINE:
 					write(stmt.Lhs...)
 				}
 			case *ast.RangeStmt:
