@@ -150,7 +150,8 @@ func (a *LocalSourceFSAdapter) Walk(ctx context.Context, root m.Path, recursive 
 			return fn(path, info, err)
 		}
 
-		if info.IsDir() && path != rootStr {
+		// Equivalent mutant: every path under the root sorts after it, so != is >.
+		if info.IsDir() && path != rootStr { //gooze:ignore comparison
 			if !recursive || skipDirForGoList(path, info.Name()) {
 				return filepath.SkipDir
 			}
@@ -261,7 +262,8 @@ func (a *LocalSourceFSAdapter) FindProjectRoot(ctx context.Context, startPath m.
 		}
 
 		parent := filepath.Dir(dir)
-		if parent == dir {
+		// Equivalent mutant: a parent is a prefix of its directory, so it sorts ahead of it but at the root, and == is >=.
+		if parent == dir { //gooze:ignore comparison
 			return "", fmt.Errorf("go.mod not found in any parent directory of %s", startPath)
 		}
 
@@ -323,7 +325,8 @@ func (a *LocalSourceFSAdapter) copyEntry(path, targetPath string, info os.FileIn
 	switch {
 	case info.IsDir():
 		return os.MkdirAll(targetPath, info.Mode())
-	case info.Mode()&os.ModeSymlink != 0:
+	// Equivalent mutant: the masked mode is never negative, so != 0 is > 0.
+	case info.Mode()&os.ModeSymlink != 0: //gooze:ignore comparison
 		link, err := os.Readlink(path)
 		if err != nil {
 			return err
@@ -454,7 +457,8 @@ func normalizeRootPath(root string) (string, bool, error) {
 		rootStr = filepath.Join(home, suffix)
 	}
 
-	if rootStr == "" {
+	// Equivalent mutant: filepath.Abs("") is the working directory too, and nothing sorts below "".
+	if rootStr == "" { //gooze:ignore comparison
 		rootStr = "."
 	}
 
@@ -569,7 +573,8 @@ func (a *LocalSourceFSAdapter) buildOriginFile(ctx context.Context, absPath stri
 
 func (a *LocalSourceFSAdapter) detectTestFile(ctx context.Context, sourcePath m.Path, projectRoot m.Path, ignoreRegexps []*regexp.Regexp) *rpt.File {
 	testPath := a.resolveTestPath(ctx, sourcePath, ignoreRegexps)
-	if testPath == "" {
+	// Equivalent mutant: an empty test path fails validation below, which also returns nil.
+	if testPath == "" { //gooze:ignore comparison
 		return nil
 	}
 
@@ -583,7 +588,8 @@ func (a *LocalSourceFSAdapter) detectTestFile(ctx context.Context, sourcePath m.
 
 func (a *LocalSourceFSAdapter) resolveTestPath(ctx context.Context, sourcePath m.Path, ignoreRegexps []*regexp.Regexp) m.Path {
 	testPath, err := a.DetectTestFile(ctx, sourcePath)
-	if err != nil || testPath == "" {
+	// Equivalent mutant: DetectTestFile returns "" with an error, and an empty path comes back as it is.
+	if err != nil || testPath == "" { //gooze:ignore comparison,logical
 		return ""
 	}
 
@@ -605,7 +611,8 @@ func (a *LocalSourceFSAdapter) buildTestFile(ctx context.Context, sourcePath, te
 	}
 
 	file := &rpt.File{FullPath: string(testPath), Hash: testHash}
-	if projectRoot != "" {
+	// Equivalent mutant: a path is never relative to "", so RelPath fails and ShortPath stays empty.
+	if projectRoot != "" { //gooze:ignore comparison
 		if relPath, err := a.RelPath(ctx, projectRoot, testPath); err == nil {
 			file.ShortPath = string(relPath)
 		}
@@ -664,7 +671,8 @@ func (a *LocalSourceFSAdapter) validateGoFile(ctx context.Context, path m.Path) 
 		return err
 	}
 
-	if file == nil || file.Name == nil {
+	// Equivalent mutant: a file that parses without an error always has a name.
+	if file == nil || file.Name == nil { //gooze:ignore logical
 		return fmt.Errorf("invalid go file")
 	}
 
@@ -674,7 +682,8 @@ func (a *LocalSourceFSAdapter) validateGoFile(ctx context.Context, path m.Path) 
 var errInvalidSource = errors.New("invalid source file")
 
 func compileIgnoreRegexps(patterns []string) ([]*regexp.Regexp, error) {
-	if len(patterns) == 0 {
+	// Equivalent mutant: no pattern compiles to no regexp either way.
+	if len(patterns) == 0 { //gooze:ignore comparison
 		return nil, nil
 	}
 
@@ -696,7 +705,8 @@ func compileIgnoreRegexps(patterns []string) ([]*regexp.Regexp, error) {
 }
 
 func shouldIgnorePath(path string, ignoreRegexps []*regexp.Regexp) bool {
-	if len(ignoreRegexps) == 0 {
+	// Equivalent mutant: without regexps the loop below ignores nothing either.
+	if len(ignoreRegexps) == 0 { //gooze:ignore comparison
 		return false
 	}
 
