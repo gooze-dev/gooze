@@ -100,13 +100,13 @@ func TestSummarizeView_Slowest(t *testing.T) {
 		return &d
 	}
 	reports, err := pkg.FromSlice([]m.Report{
-		{Source: source, Diff: diff(3), Result: m.Result{mgen.Arithmetic: {{MutationID: "1", Status: rpt.Killed, Duration: 2 * time.Second}}}},
+		{Source: source, Line: 3, Result: m.Result{mgen.Arithmetic: {{MutationID: "1", Status: rpt.Killed, Duration: 2 * time.Second}}}},
 		{Source: source, Diff: diff(7), Result: m.Result{
 			mgen.Comparison: {{MutationID: "3", Status: rpt.Survived, Duration: time.Second}, {MutationID: "2", Status: rpt.Killed, Duration: time.Second}},
 			mgen.Arithmetic: {{MutationID: "4", Status: rpt.Killed, Duration: time.Second}},
 		}},
 		{Source: source, Diff: diff(9), Result: m.Result{mgen.Comparison: {{MutationID: "5", Status: rpt.NotCovered}}}},
-		{Source: source, Diff: diff(11), Result: m.Result{mgen.Comparison: {{MutationID: "6", Status: rpt.Killed, Duration: 1}}}},
+		{Source: source, Line: 11, Result: m.Result{mgen.Comparison: {{MutationID: "6", Status: rpt.Killed, Duration: 1}}}},
 	})
 	require.NoError(t, err)
 
