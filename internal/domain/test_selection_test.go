@@ -23,10 +23,12 @@ type mappingRunner struct {
 	coverage *domain.TestCoverage
 	err      error
 	calls    [][2]string
+	perTest  []bool
 }
 
-func (r *mappingRunner) TestCoverage(_ context.Context, workDir, testFile string) (*domain.TestCoverage, error) {
+func (r *mappingRunner) TestCoverage(_ context.Context, workDir, testFile string, perTest bool) (*domain.TestCoverage, error) {
 	r.calls = append(r.calls, [2]string{workDir, testFile})
+	r.perTest = append(r.perTest, perTest)
 	return r.coverage, r.err
 }
 
@@ -40,16 +42,20 @@ func TestWorkspace_TestCoverage_Overlay(t *testing.T) {
 		runner := &mappingRunner{MockTestRunnerAdapter: domainmocks.NewMockTestRunnerAdapter(t), coverage: coverage}
 
 		ws := domain.NewOrchestrator(fs, runner).NewWorkspace(domain.WorkspaceOverlay)
-		got, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, makeTestMutation())
+		got, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, makeTestMutation(), true)
 
 		require.NoError(t, err)
 		assert.Same(t, coverage, got)
 		assert.Equal(t, [][2]string{{"/project", "/project/main.go"}}, runner.calls)
+
+		_, err = ws.(domain.TestCoverageReader).TestCoverage(ctx, makeTestMutation(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []bool{true, false}, runner.perTest)
 	})
 
 	t.Run("a runner that can't map", func(t *testing.T) {
 		ws := domain.NewOrchestrator(domainmocks.NewMockSourceFSAdapter(t), domainmocks.NewMockTestRunnerAdapter(t)).NewWorkspace(domain.WorkspaceOverlay)
-		got, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, makeTestMutation())
+		got, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, makeTestMutation(), true)
 
 		require.NoError(t, err)
 		assert.Nil(t, got)
@@ -61,10 +67,10 @@ func TestWorkspace_TestCoverage_Overlay(t *testing.T) {
 		runner := &mappingRunner{MockTestRunnerAdapter: domainmocks.NewMockTestRunnerAdapter(t)}
 		ws := domain.NewOrchestrator(fs, runner).NewWorkspace(domain.WorkspaceOverlay)
 
-		_, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, makeTestMutation())
+		_, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, makeTestMutation(), true)
 		require.ErrorContains(t, err, "no go.mod")
 
-		_, err = ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{})
+		_, err = ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{}, true)
 		require.Error(t, err, "a mutation without a source")
 		assert.Empty(t, runner.calls)
 	})
@@ -85,7 +91,7 @@ func TestWorkspace_TestCoverage_DeepCopy(t *testing.T) {
 		ws := domain.NewOrchestrator(adapter.NewLocalSourceFSAdapter(), runner).NewWorkspace(domain.WorkspaceDeepCopy)
 		defer ws.Close(ctx)
 
-		got, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{Source: source})
+		got, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{Source: source}, true)
 
 		require.NoError(t, err)
 		assert.Same(t, coverage, got)
@@ -99,7 +105,7 @@ func TestWorkspace_TestCoverage_DeepCopy(t *testing.T) {
 		ws := domain.NewOrchestrator(adapter.NewLocalSourceFSAdapter(), domainmocks.NewMockTestRunnerAdapter(t)).NewWorkspace(domain.WorkspaceDeepCopy)
 		defer ws.Close(ctx)
 
-		got, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{Source: source})
+		got, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{Source: source}, true)
 		require.NoError(t, err)
 		assert.Nil(t, got)
 	})
@@ -109,11 +115,11 @@ func TestWorkspace_TestCoverage_DeepCopy(t *testing.T) {
 		ws := domain.NewOrchestrator(adapter.NewLocalSourceFSAdapter(), runner).NewWorkspace(domain.WorkspaceDeepCopy)
 		defer ws.Close(ctx)
 
-		_, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{})
+		_, err := ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{}, true)
 		require.Error(t, err, "a mutation without a source")
 
 		missing := rpt.Source{Origin: &rpt.File{FullPath: filepath.Join(t.TempDir(), "q.go")}, Test: &rpt.File{FullPath: filepath.Join(t.TempDir(), "q_test.go")}}
-		_, err = ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{Source: missing})
+		_, err = ws.(domain.TestCoverageReader).TestCoverage(ctx, m.Mutation{Source: missing}, true)
 		require.Error(t, err, "no project around the source")
 		assert.Empty(t, runner.calls)
 	})

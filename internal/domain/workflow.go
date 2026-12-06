@@ -109,6 +109,10 @@ type TestArgs struct {
 	// TimeoutRetries is how many times a mutant that timed out is tested
 	// again before it counts as a timeout.
 	TimeoutRetries int
+	// DiffCoverage reports, in a --diff run, mutants on changed lines no
+	// test runs as not covered without testing them, after one coverage run
+	// of each package's tests (run.diff_coverage).
+	DiffCoverage bool
 }
 
 // ViewArgs contains the arguments for viewing mutation test reports.
@@ -423,7 +427,7 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 		runCtx = ctx
 	}
 
-	checks := newTestChecks(args.baselinePolicy(), args.TestSelection, args.Workspace)
+	checks := newTestChecks(args.baselinePolicy(), args.TestSelection, args.Workspace).withDiffCoverage(args.Diff != "" && args.DiffCoverage)
 	testing := time.Now()
 	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, mutantLimits{timeout: args.MutationTimeout, retries: args.TimeoutRetries}, args.Workspace, watch, checks)
 

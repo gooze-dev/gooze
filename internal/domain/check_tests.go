@@ -77,7 +77,11 @@ type testChecks struct {
 	// covering runs only the tests that cover a mutant's line, mapped once
 	// per package in coverage.
 	covering bool
-	coverage map[string]*packageCoverage
+	// uncovered maps, in a --diff run, which lines any test of a package
+	// runs, with one coverage run of them all, and reports a mutant on
+	// another line as not covered (run.diff_coverage).
+	uncovered bool
+	coverage  map[string]*packageCoverage
 	// trustUncovered reports a mutant no mapped test runs as not covered; a
 	// deep-copy workspace's tests may run it in a binary they build.
 	trustUncovered bool
@@ -98,6 +102,16 @@ func newTestChecks(policy baselinePolicy, selection TestSelection, workspace Wor
 		pkgs: map[string]*testCheck{}, policy: policy, coverage: map[string]*packageCoverage{},
 		covering: selection == TestSelectionCovering, trustUncovered: workspace != WorkspaceDeepCopy,
 	}
+}
+
+// withDiffCoverage has checks report mutants on lines no test runs as not
+// covered when on, unless they select covering tests, which do that anyway,
+// or the workspace is a copy, whose tests may run a line in a binary they
+// build.
+func (c *testChecks) withDiffCoverage(on bool) *testChecks {
+	c.uncovered = on && !c.covering && c.trustUncovered
+
+	return c
 }
 
 // skipFlaky records flaky as skipped.

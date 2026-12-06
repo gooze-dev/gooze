@@ -170,6 +170,10 @@ func testRunFields() []Field {
 			Doc: "Which tests run against a mutant: package runs every test of its package; covering runs only those that cover its line, mapped once per package by running each test with a coverage profile, and a line no test covers makes the mutant not covered. It assumes no test depends on what another one leaves behind.",
 		},
 		{
+			Name: "diff_coverage", Kind: KindBool, Default: true,
+			Doc: "In a --diff run, run each package's tests once with a coverage profile and report mutants on lines no test runs as not covered without testing them. Code a test runs only in a binary it builds isn't seen; the deep-copy workspace and run.test_selection: covering don't use it.",
+		},
+		{
 			Name: "timeout_retries", Kind: KindInt, Default: 0, Min: new(0),
 			Doc: "How many times a mutant that timed out is tested again before it counts as a timeout: a slow machine or a flaky test can time out once, a mutant that loops forever every time. Only a passed deadline is retried, not a memory or disk limit; each retry costs up to a mutation timeout, counted in the run's time in timeouts.",
 		},

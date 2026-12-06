@@ -17,12 +17,14 @@ type coverageWorkspace struct {
 	coverage *TestCoverage
 	err      error
 	calls    int
+	perTest  []bool
 }
 
 func (w *coverageWorkspace) Run(context.Context, m.Mutation) (m.Result, error) { return nil, nil }
 func (w *coverageWorkspace) Close(context.Context)                             {}
-func (w *coverageWorkspace) TestCoverage(context.Context, m.Mutation) (*TestCoverage, error) {
+func (w *coverageWorkspace) TestCoverage(_ context.Context, _ m.Mutation, perTest bool) (*TestCoverage, error) {
 	w.calls++
+	w.perTest = append(w.perTest, perTest)
 	return w.coverage, w.err
 }
 
@@ -171,4 +173,52 @@ func TestColumnForOffset(t *testing.T) {
 	assert.Equal(t, 4, columnForOffset(content, 6))
 	assert.Equal(t, 0, columnForOffset(content, -1), "no difference")
 	assert.Equal(t, 0, columnForOffset(content, 9), "past the end")
+}
+
+func TestTestChecks_SelectTestsInADiffRunMarksUncoveredLines(t *testing.T) {
+	coverage := NewTestCoverage()
+	coverage.Add("", "a.go", CoverBlock{StartLine: 3, StartCol: 1, EndLine: 5, EndCol: 2, Run: true})
+	coverage.Add("", "a.go", CoverBlock{StartLine: 7, StartCol: 1, EndLine: 9, EndCol: 2, Run: false})
+
+	source := rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go", ShortPath: "a.go"}, Test: &rpt.File{FullPath: "/p/a_test.go"}}
+	at := func(line int) m.Mutation { return m.Mutation{Source: source, Line: line} }
+
+	t.Run("a covered line runs every test", func(t *testing.T) {
+		ws := &coverageWorkspace{coverage: coverage}
+		checks := newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceOverlay).withDiffCoverage(true)
+
+		ctx, covered := checks.selectTests(context.Background(), ws, at(4))
+		assert.True(t, covered)
+		assert.Nil(t, selectedTests(ctx))
+		assert.Equal(t, []bool{false}, ws.perTest, "one run of the whole package")
+	})
+
+	t.Run("a line no test runs is not covered", func(t *testing.T) {
+		ws := &coverageWorkspace{coverage: coverage}
+		checks := newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceOverlay).withDiffCoverage(true)
+
+		_, covered := checks.selectTests(context.Background(), ws, at(8))
+		assert.False(t, covered)
+	})
+
+	for name, checks := range map[string]*testChecks{
+		"off":       newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceOverlay).withDiffCoverage(false),
+		"deep copy": newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceDeepCopy).withDiffCoverage(true),
+	} {
+		t.Run(name+" maps nothing", func(t *testing.T) {
+			ws := &coverageWorkspace{coverage: coverage}
+
+			_, covered := checks.selectTests(context.Background(), ws, at(8))
+			assert.True(t, covered)
+			assert.Zero(t, ws.calls)
+		})
+	}
+
+	t.Run("covering selection maps per test", func(t *testing.T) {
+		ws := &coverageWorkspace{coverage: coverage}
+		checks := newTestChecks(baselinePolicy{runs: 1}, TestSelectionCovering, WorkspaceOverlay).withDiffCoverage(true)
+
+		checks.selectTests(context.Background(), ws, at(4))
+		assert.Equal(t, []bool{true}, ws.perTest)
+	})
 }
