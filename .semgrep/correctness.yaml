@@ -46,7 +46,7 @@ rules:
     confidence: HIGH
   paths:
     include:
-    - cmd/
+    - /internal/controller/cli/
   patterns:
   - pattern-either:
     - pattern: context.Background()
@@ -67,10 +67,13 @@ rules:
   message: >-
     `os.Exit`/`log.Fatal*` terminates the process immediately, skipping deferred cleanup
     (temp workspaces, open report files) and making the code untestable.
-    Return an error up to `main`/`Execute` and exit there.
+    Return an exit code up to `main` and exit there.
   metadata:
     category: correctness
     confidence: HIGH
+  paths:
+    exclude:
+    - '*_test.go'
   patterns:
   - pattern-either:
     - pattern: os.Exit(...)
@@ -79,10 +82,6 @@ rules:
     - pattern: log.Fatalln(...)
   - pattern-not-inside: |
       func main() { ... }
-  - pattern-not-inside: |
-      func Execute() { ... }
-  - pattern-not-inside: |
-      func TestMain(...) { ... }
 
 - id: gooze-exec-command-without-context
   languages: [go]

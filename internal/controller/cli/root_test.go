@@ -1,10 +1,11 @@
-package cmd
+package cli
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -160,15 +161,39 @@ func TestRootCmd_UsageOnlyForArgumentErrors(t *testing.T) {
 }
 
 func TestInit(t *testing.T) {
-	// Test that init() created all the necessary instances
 	assert.NotNil(t, ui)
-	assert.NotNil(t, goFileAdapter)
-	assert.NotNil(t, sourceFSAdapter)
-	assert.NotNil(t, reportStore)
-	assert.NotNil(t, testAdapter)
-	assert.NotNil(t, orchestrator)
-	assert.NotNil(t, mutagen)
-	assert.NotNil(t, workflow)
+	assert.Same(t, ui, UI(), "main wires the workflow with the UI the commands report to")
+}
+
+func TestSetup(t *testing.T) {
+	savedWorkflow, savedPublisher, savedChecker := workflow, publisher, releaseChecker
+	savedFlags, savedEnforced, savedServe := goFlags, memoryLimitEnforced, serveCacheProg
+	t.Cleanup(func() {
+		workflow, publisher, releaseChecker = savedWorkflow, savedPublisher, savedChecker
+		goFlags, memoryLimitEnforced, serveCacheProg = savedFlags, savedEnforced, savedServe
+	})
+
+	wf := domainmocks.NewMockWorkflow(t)
+	served := false
+	useDeps(Deps{
+		Workflow:            wf,
+		GoFlags:             func(context.Context) string { return "-race" },
+		MemoryLimitEnforced: true,
+		ServeCacheProg:      func(io.Reader, io.Writer, string, string) error { served = true; return nil },
+	})
+
+	assert.Same(t, wf, workflow)
+	assert.True(t, memoryLimitEnforced)
+	assert.Equal(t, "-race", goFlags(context.Background()))
+	require.NoError(t, serveCacheProg(nil, nil, "", ""))
+	assert.True(t, served)
+
+	// TestMain set the root command up as main does.
+	for _, name := range []string{"report", "config", "__cacheprog"} {
+		found, _, err := rootCmd.Find([]string{name})
+		require.NoError(t, err)
+		assert.Equal(t, name, found.Name())
+	}
 }
 
 func TestExecute(t *testing.T) {
@@ -187,9 +212,7 @@ func TestExecute(t *testing.T) {
 
 	rootCmd = mockCmd
 
-	// Execute should not panic or exit
-	// We can't easily test os.Exit, but we can verify no error path
-	Execute()
+	assert.Equal(t, m.ExitOK, execute())
 
 	// Restore
 	rootCmd = originalRootCmd
@@ -237,8 +260,7 @@ func TestExecute_ProcessLevel_Success(t *testing.T) {
 		rootCmd = mockCmd
 		defer func() { rootCmd = originalRootCmd }()
 
-		Execute()
-		return
+		os.Exit(int(execute()))
 	}
 
 	// Parent process: spawn subprocess
@@ -274,8 +296,7 @@ func TestExecute_ProcessLevel_Failure(t *testing.T) {
 		rootCmd = mockCmd
 		defer func() { rootCmd = originalRootCmd }()
 
-		Execute() // This should call os.Exit(1)
-		return
+		os.Exit(int(execute()))
 	}
 
 	// Parent process: spawn subprocess
@@ -331,9 +352,7 @@ func TestExecute_ProcessLevel_ExitCodes(t *testing.T) {
 		mockCmd.SetArgs(os.Args[slices.Index(os.Args, "--")+1:])
 		rootCmd = mockCmd
 
-		Execute()
-
-		return
+		os.Exit(int(execute()))
 	}
 
 	assert.Equal(t, 0, runExitSubprocess(t, "ok"))
