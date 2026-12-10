@@ -1758,9 +1758,7 @@ func (w *workflow) runMutation(
 	watch *failFastWatch,
 ) mutationOutcome {
 	// Overlay tests share their package's working directory.
-	if unlock := checks.lockOverlay(mutation); unlock != nil {
-		defer unlock()
-	}
+	defer checks.lockOverlay(mutation)()
 
 	if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
 		return mutationOutcome{dropped: true}
