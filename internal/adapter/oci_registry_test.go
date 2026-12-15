@@ -1,6 +1,9 @@
 package adapter
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -220,7 +223,7 @@ func TestPushPull_RoundTrip(t *testing.T) {
 
 			require.NoError(t, pushTo(ctx, reportsFixture(t), registry, "main", compat))
 
-			dest := t.TempDir()
+			dest := filepath.Join(t.TempDir(), "reports")
 			_, err := pullFrom(ctx, registry, "main", dest)
 			require.NoError(t, err)
 
@@ -237,6 +240,7 @@ func TestPull_ReplacesStoredReports(t *testing.T) {
 	require.NoError(t, pushTo(ctx, reportsFixture(t), registry, "main", false))
 
 	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "-stale.yaml"), "stale")
 	writeFile(t, filepath.Join(dest, "stale.yaml"), "stale")
 	writeFile(t, filepath.Join(dest, "pkg", "old.yaml"), "stale")
 	writeFile(t, filepath.Join(dest, "stale", "old.yaml"), "stale")
@@ -250,6 +254,7 @@ func TestPull_ReplacesStoredReports(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want.Digest.String(), digest)
 
+	assert.NoFileExists(t, filepath.Join(dest, "-stale.yaml"))
 	assert.NoFileExists(t, filepath.Join(dest, "stale.yaml"))
 	assert.NoFileExists(t, filepath.Join(dest, "pkg", "old.yaml"))
 	assert.NoDirExists(t, filepath.Join(dest, "stale"))
@@ -258,13 +263,73 @@ func TestPull_ReplacesStoredReports(t *testing.T) {
 	assert.FileExists(t, filepath.Join(dest, "run", "kept.yaml"), "a narrowed run waits for report merge")
 }
 
-func TestPull_FailureKeepsTheReports(t *testing.T) {
-	dest := t.TempDir()
-	writeFile(t, filepath.Join(dest, "local.yaml"), "local")
+func pushRawReportsLayer(t *testing.T, reg *memory.Store, payload []byte) {
+	t.Helper()
 
-	_, err := pullFrom(context.Background(), memory.New(), "main", dest)
-	require.Error(t, err)
-	assert.FileExists(t, filepath.Join(dest, "local.yaml"))
+	ctx := context.Background()
+	layer, err := oras.PushBytes(ctx, reg, reportsBlobMediaType, payload)
+	require.NoError(t, err)
+
+	manifest, err := oras.PackManifest(ctx, reg, oras.PackManifestVersion1_1, reportsArtifactType, oras.PackManifestOptions{
+		Layers: []ocispec.Descriptor{layer},
+	})
+	require.NoError(t, err)
+	require.NoError(t, reg.Tag(ctx, manifest, "main"))
+}
+
+func gzipTarBytes(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(body)), Typeflag: tar.TypeReg}))
+		_, err := tw.Write([]byte(body))
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+
+	return buf.Bytes()
+}
+
+func TestPull_FailureKeepsTheReports(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload []byte
+	}{
+		{name: "missing tag"},
+		{name: "corrupt gzip", payload: []byte("not a gzip archive")},
+		{name: "path traversal", payload: gzipTarBytes(t, map[string]string{"good.yaml": "ok", "../escape.txt": "bad"})},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := memory.New()
+			if tc.payload != nil {
+				pushRawReportsLayer(t, reg, tc.payload)
+			}
+
+			dest := t.TempDir()
+			writeFile(t, filepath.Join(dest, "local.yaml"), "local")
+
+			_, err := pullFrom(context.Background(), reg, "main", dest)
+			require.Error(t, err)
+
+			entries, err := os.ReadDir(dest)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			assert.Equal(t, "local.yaml", entries[0].Name())
+
+			missing := filepath.Join(t.TempDir(), "fresh")
+			_, err = pullFrom(context.Background(), reg, "main", missing)
+			require.Error(t, err)
+			assert.NoDirExists(t, missing)
+		})
+	}
 }
 
 func writeFile(t *testing.T, path, content string) {
