@@ -93,18 +93,25 @@ func groupRSS(procDir string, pgid int) int64 {
 }
 
 func eachProcess(procDir string, visit func(pid int, fields [][]byte)) {
-	dir, err := os.Open(procDir) //nolint:gosec // /proc, or a test's copy of it.
+	names, err := dirNames(procDir)
 	if err != nil {
 		return
 	}
 
-	defer dir.Close() //nolint:errcheck // read only.
-
-	names, _ := dir.Readdirnames(0)
-
 	for _, name := range names {
 		visitProcess(procDir, name, visit)
 	}
+}
+
+func dirNames(path string) ([]string, error) {
+	dir, err := os.Open(path) //nolint:gosec // /proc, or a test's copy of it.
+	if err != nil {
+		return nil, err
+	}
+
+	defer dir.Close() //nolint:errcheck // read only.
+
+	return dir.Readdirnames(0)
 }
 
 func visitProcess(procDir, name string, visit func(pid int, fields [][]byte)) {
