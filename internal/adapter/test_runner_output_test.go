@@ -78,3 +78,26 @@ func TestOutputBuffer_KeepsSingleBytesAfterTheStart(t *testing.T) {
 
 	require.Equal(t, start+"xy", buf.String())
 }
+
+func TestOutputBuffer_DefersRingAllocation(t *testing.T) {
+	var buf outputBuffer
+
+	n, err := buf.Write([]byte("ok\n"))
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+	require.Nil(t, buf.ring, "short output should not allocate the overflow ring")
+	require.Equal(t, "ok\n", buf.String())
+
+	rest := strings.Repeat("a", outputKeep-3)
+	n, err = buf.Write([]byte(rest))
+	require.NoError(t, err)
+	require.Equal(t, len(rest), n)
+	require.Nil(t, buf.ring, "output up to outputKeep should not allocate the overflow ring")
+	require.Equal(t, "ok\n"+rest, buf.String())
+
+	n, err = buf.Write([]byte("!"))
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.NotNil(t, buf.ring)
+	require.Equal(t, "ok\n"+rest+"!", buf.String())
+}

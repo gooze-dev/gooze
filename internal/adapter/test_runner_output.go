@@ -16,7 +16,12 @@ func (b *outputBuffer) Write(p []byte) (int, error) {
 
 	taken := min(outputKeep-len(b.head), len(p))
 	b.head = append(b.head, p[:taken]...)
+
 	p = p[taken:]
+	if len(p) == 0 {
+		return written, nil
+	}
+
 	b.after += len(p)
 
 	p = p[max(0, len(p)-outputKeep):]
