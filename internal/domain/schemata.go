@@ -211,6 +211,7 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 
 		offending := offendingMutants(output, byBase)
 		if len(offending) == 0 {
+			// //line rewrites compiler error filenames to original paths; retry once without //line to pinpoint offending mutants via gooze_m_*.
 			if withLines {
 				withLines = false
 				continue
