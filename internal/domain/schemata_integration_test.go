@@ -16,30 +16,24 @@ import (
 )
 
 func TestSchemata_LineDirectivesEndToEnd(t *testing.T) {
-	root := t.TempDir()
-	reports := filepath.Join(t.TempDir(), "reports")
-	write := func(name, content string) {
-		t.Helper()
+	root, reports := t.TempDir(), filepath.Join(t.TempDir(), "reports")
+	for name, content := range map[string]string{
+		"go.mod":        "module trace\n\ngo 1.26\n",
+		"trace.go":      "//go:build !ignore_me\n\npackage trace\n\nimport \"runtime\"\n\nfunc Before() (string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn file, line\n}\n\nfunc Mutated(x int) (int, string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn x + 1, file, line\n}\n\nfunc After() (string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn file, line\n}\n",
+		"trace_test.go": "package trace\n\nimport (\n\t\"path/filepath\"\n\t\"testing\"\n)\n\nfunc TestCallerLines(t *testing.T) {\n\tf0, l0 := Before()\n\t_, f1, l1 := Mutated(1)\n\tf2, l2 := After()\n\tif filepath.Base(f0) != \"trace.go\" || l0 != 8 {\n\t\tt.Fatalf(\"Before: %s:%d\", f0, l0)\n\t}\n\tif filepath.Base(f1) != \"trace.go\" || l1 != 13 {\n\t\tt.Fatalf(\"Mutated: %s:%d\", f1, l1)\n\t}\n\tif filepath.Base(f2) != \"trace.go\" || l2 != 18 {\n\t\tt.Fatalf(\"After: %s:%d\", f2, l2)\n\t}\n}\n",
+	} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o600))
 	}
 
-	write("go.mod", "module trace\n\ngo 1.26\n")
-	write("trace.go", "//go:build !ignore_me\n\npackage trace\n\nimport \"runtime\"\n\nfunc Before() (string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn file, line\n}\n\nfunc Mutated(x int) (int, string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn x + 1, file, line\n}\n\nfunc After() (string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn file, line\n}\n")
-	write("trace_test.go", "package trace\n\nimport (\n\t\"path/filepath\"\n\t\"testing\"\n)\n\nfunc TestCallerLines(t *testing.T) {\n\tf0, l0 := Before()\n\t_, f1, l1 := Mutated(1)\n\tf2, l2 := After()\n\tif filepath.Base(f0) != \"trace.go\" || l0 != 8 {\n\t\tt.Fatalf(\"Before: %s:%d\", f0, l0)\n\t}\n\tif filepath.Base(f1) != \"trace.go\" || l1 != 13 {\n\t\tt.Fatalf(\"Mutated: %s:%d\", f1, l1)\n\t}\n\tif filepath.Base(f2) != \"trace.go\" || l2 != 18 {\n\t\tt.Fatalf(\"After: %s:%d\", f2, l2)\n\t}\n}\n")
+	mockRep := domainmocks.NewMockReporter(t)
+	for _, call := range []string{"StartTest", "Wait", "Close", "DisplayConcurrencyInfo", "DisplayUpcomingTestsInfo", "DisplayStartingTestInfo", "DisplayCompletedTestInfo"} {
+		mockRep.On(call, mock.Anything).Return(nil).Maybe()
+		mockRep.On(call, mock.Anything, mock.Anything).Return().Maybe()
+		mockRep.On(call, mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
+		mockRep.On(call, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
+	}
 
-	var score domain.MutationScore
-
-	reporter := domainmocks.NewMockReporter(t)
-	reporter.EXPECT().StartTest(mock.Anything).Return(nil).Maybe()
-	reporter.EXPECT().Wait(mock.Anything).Return().Maybe()
-	reporter.EXPECT().Close(mock.Anything).Return().Maybe()
-	reporter.EXPECT().DisplayConcurrencyInfo(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
-	reporter.EXPECT().DisplayUpcomingTestsInfo(mock.Anything, mock.Anything).Return().Maybe()
-	reporter.EXPECT().DisplayStartingTestInfo(mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
-	reporter.EXPECT().DisplayCompletedTestInfo(mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
-	reporter.EXPECT().DisplayMutationScore(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, s domain.MutationScore) { score = s }).Maybe()
-
+	reporter := &baselineReporter{MockReporter: mockRep}
 	fs := adapter.NewLocalSourceFSAdapter()
 	runner := adapter.NewLocalTestRunnerAdapter()
 	wf := domain.NewWorkflow(fs, adapter.NewReportStore(), reporter, domain.NewOrchestrator(fs, runner), newTestMutagen())
@@ -52,6 +46,6 @@ func TestSchemata_LineDirectivesEndToEnd(t *testing.T) {
 		Workspace:       domain.WorkspaceOverlay,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 4, score.Survived, "all mutants should survive when test only asserts original caller file and line numbers")
-	assert.Zero(t, score.Killed)
+	assert.Equal(t, 4, reporter.score.Survived, "all mutants should survive when test only asserts original caller file and line numbers")
+	assert.Zero(t, reporter.score.Killed)
 }

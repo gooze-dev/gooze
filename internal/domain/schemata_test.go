@@ -72,24 +72,23 @@ func TestBuildFileSchemata(t *testing.T) {
 	fset := token.NewFileSet()
 	parsed, parseErr := parser.ParseFile(fset, "gooze_m_sample.go", linedCode, 0)
 	require.NoError(t, parseErr)
-	funcPos := map[string]token.Position{}
+	wantLines := map[string]int{"Before": 4, "Add": 5, "Pad": 9, "Single": 10, "WithLabel": 12}
 	for _, decl := range parsed.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok {
-			funcPos[fn.Name.Name] = fset.Position(fn.Pos())
-			if fn.Name.Name == "Add" {
-				sw := fn.Body.List[0].(*ast.SwitchStmt)
-				for _, clause := range sw.Body.List {
-					cc := clause.(*ast.CaseClause)
-					assert.Equal(t, "/repo/sample.go", fset.Position(cc.Body[0].Pos()).Filename)
-					assert.Equal(t, 5, fset.Position(cc.Body[0].Pos()).Line)
-					assert.Equal(t, 7, fset.Position(cc.Body[1].Pos()).Line)
-				}
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		pos := fset.Position(fn.Pos())
+		assert.Equal(t, "/repo/sample.go", pos.Filename, fn.Name.Name)
+		assert.Equal(t, wantLines[fn.Name.Name], pos.Line, fn.Name.Name)
+		if fn.Name.Name == "Add" {
+			for _, clause := range fn.Body.List[0].(*ast.SwitchStmt).Body.List {
+				cc := clause.(*ast.CaseClause)
+				assert.Equal(t, "/repo/sample.go", fset.Position(cc.Body[0].Pos()).Filename)
+				assert.Equal(t, 5, fset.Position(cc.Body[0].Pos()).Line)
+				assert.Equal(t, 7, fset.Position(cc.Body[1].Pos()).Line)
 			}
 		}
-	}
-	for name, wantLine := range map[string]int{"Before": 4, "Add": 5, "Pad": 9, "Single": 10, "WithLabel": 12} {
-		assert.Equal(t, "/repo/sample.go", funcPos[name].Filename, name)
-		assert.Equal(t, wantLine, funcPos[name].Line, name)
 	}
 
 	// No eligible mutants -> nil code/ranges; invalid Go -> error.
