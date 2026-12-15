@@ -50,33 +50,23 @@ func reapStrays(procDir string) {
 // candidatePIDs returns direct child PIDs from procDir/self/task/*/children,
 // falling back to all entries in procDir when CONFIG_PROC_CHILDREN is unavailable.
 func candidatePIDs(procDir string) []string {
-	if pids, ok := childPIDs(procDir); ok {
-		return pids
-	}
-
-	names, _ := dirNames(procDir)
-
-	return names
-}
-
-func childPIDs(procDir string) ([]string, bool) {
 	taskDir := filepath.Join(procDir, "self", "task")
 
-	tids, err := dirNames(taskDir)
-	if err != nil || len(tids) == 0 {
-		return nil, false
+	tids := dirNames(taskDir)
+	if len(tids) == 0 {
+		return dirNames(procDir)
 	}
 
 	var pids []string
 
 	for _, tid := range tids {
-		data, readErr := os.ReadFile(filepath.Join(taskDir, tid, "children")) //nolint:gosec // procDir/self/task/<tid>/children.
-		if readErr != nil {
-			return nil, false
+		data, err := os.ReadFile(filepath.Join(taskDir, tid, "children")) //nolint:gosec // procDir/self/task/<tid>/children.
+		if err != nil {
+			return dirNames(procDir)
 		}
 
 		pids = append(pids, strings.Fields(string(data))...)
 	}
 
-	return pids, true
+	return pids
 }
