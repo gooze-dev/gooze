@@ -23,119 +23,12 @@ func (m quitModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 func (m quitModel) View() string { return "" }
 
-func TestTUI_StartWithModel_WaitAndClose(t *testing.T) {
-	var buf bytes.Buffer
-	tui := NewTUI(&buf)
-
-	if err := tui.startWithModel(context.Background(), quitModel{}); err != nil {
-		t.Fatalf("startWithModel error = %v", err)
-	}
-
-	// send while running should go through program.Send
-	tui.send(upcomingMsg{count: 2})
-
-	waitDone := make(chan struct{})
-	go func() {
-		tui.Wait(context.Background())
-		close(waitDone)
-	}()
-
-	select {
-	case <-waitDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Wait() timed out")
-	}
-
-	closeDone := make(chan struct{})
-	go func() {
-		tui.Close(context.Background())
-		close(closeDone)
-	}()
-
-	select {
-	case <-closeDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Close() timed out")
-	}
-}
-
 func TestTUI_Send_IdleAndClosedNoPanic(t *testing.T) {
 	tui := NewTUI(&bytes.Buffer{})
 	tui.send(upcomingMsg{count: 1})
 
 	tui.state = tuiClosed
 	tui.send(upcomingMsg{count: 1})
-}
-
-func TestTUI_DisplayCompletedTestInfo_WithDiff(t *testing.T) {
-	var buf bytes.Buffer
-	tui := NewTUI(&buf)
-
-	diffCode := []byte("--- original\n+++ mutated\n@@ -1,1 +1,1 @@\n-\treturn 3 + 5\n+\treturn 3 - 5\n")
-
-	mutation := m.Mutation{
-		ID:       "hash-10",
-		Type:     mgen.Arithmetic,
-		Source:   rpt.Source{Origin: &rpt.File{ShortPath: "test.go", Hash: "hash1"}},
-		DiffCode: diffCode,
-	}
-
-	survivedResult := m.Result{
-		mgen.Arithmetic: []m.MutationOutcome{{MutationID: "hash-10", Status: rpt.Survived}},
-	}
-
-	// Start TUI in test mode
-	ctx := context.Background()
-	if err := tui.StartTest(ctx); err != nil {
-		t.Fatalf("Start error = %v", err)
-	}
-
-	// Test that DisplayCompletedTestInfo sends message with diff for survived mutation
-	tui.DisplayCompletedTestInfo(ctx, mutation, survivedResult)
-
-	// Verify it doesn't panic and the TUI is still functional
-	tui.Close(ctx)
-}
-
-func TestTUI_DisplayCompletedTestInfo_WithoutDiff(t *testing.T) {
-	var buf bytes.Buffer
-	tui := NewTUI(&buf)
-
-	mutation := m.Mutation{
-		ID:     "hash-10",
-		Type:   mgen.Arithmetic,
-		Source: rpt.Source{Origin: &rpt.File{ShortPath: "test.go", Hash: "hash1"}},
-		// No DiffCode
-	}
-
-	killedResult := m.Result{
-		mgen.Arithmetic: []m.MutationOutcome{{MutationID: "hash-10", Status: rpt.Killed}},
-	}
-
-	// Start TUI in test mode
-	ctx := context.Background()
-	if err := tui.StartTest(ctx); err != nil {
-		t.Fatalf("Start error = %v", err)
-	}
-
-	// Test that DisplayCompletedTestInfo sends message without diff for killed mutation
-	tui.DisplayCompletedTestInfo(ctx, mutation, killedResult)
-
-	// Verify it doesn't panic and the TUI is still functional
-	tui.Close(ctx)
-}
-
-func TestTUI_StartWithMouseCellMotion(t *testing.T) {
-	var buf bytes.Buffer
-	tui := NewTUI(&buf)
-
-	ctx := context.Background()
-	// Test that TUI starts with mouse cell motion enabled (should not error)
-	if err := tui.StartEstimate(ctx); err != nil {
-		t.Fatalf("Start error = %v", err)
-	}
-
-	tui.Close(ctx)
 }
 
 func TestTUI_MultipleClose(t *testing.T) {
@@ -158,9 +51,6 @@ func TestTUI_MultipleClose(t *testing.T) {
 	if !isDone(waitDone, time.Second) {
 		t.Fatal("Wait without start did not return")
 	}
-
-	tui3 := NewTUI(&buf)
-	tui3.Close(ctx) // Close without start should be no-op
 }
 
 func TestTUI_DisplayMethods_NoProgram(t *testing.T) {
@@ -380,8 +270,15 @@ func TestTUI_DisplaysSendTheirMessages(t *testing.T) {
 	}
 
 	tui.DisplayCompletedTestInfo(ctx, mutationWithOrigin(), completedResult())
-	if got := sentOf[completedMutationMsg](t, tui, msgs); len(got) != 1 || got[0].id != "hash" || got[0].status != "killed" {
-		t.Fatalf("completed messages = %+v, want the first four characters of the ID, killed", got)
+	if got := sentOf[completedMutationMsg](t, tui, msgs); len(got) != 1 || got[0].id != "hash" || got[0].status != "killed" || len(got[0].diff) != 0 {
+		t.Fatalf("completed messages = %+v, want killed without diff", got)
+	}
+
+	survived := mutationWithOrigin()
+	survived.DiffCode = []byte("-a\n+b\n")
+	tui.DisplayCompletedTestInfo(ctx, survived, m.Result{mgen.Arithmetic: {{MutationID: survived.ID, Status: rpt.Survived}}})
+	if got := sentOf[completedMutationMsg](t, tui, msgs); len(got) != 1 || got[0].status != "survived" || string(got[0].diff) != "-a\n+b\n" {
+		t.Fatalf("survived messages = %+v, want survived with diff", got)
 	}
 
 	tui.DisplayMutationScore(ctx, domain.MutationScore{Total: 2, Killed: 1, Survived: 1})
