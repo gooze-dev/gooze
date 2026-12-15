@@ -173,58 +173,48 @@ func pullFrom(ctx context.Context, src oras.ReadOnlyTarget, reference, dir strin
 		return "", err
 	}
 
-	if err := replaceStoredReports(archivePath, dir); err != nil {
+	if err := replaceStoredReports(archivePath, filepath.Join(staging, "unpacked"), dir); err != nil {
 		return "", err
 	}
 
 	return root.Digest.String(), nil
 }
 
-// replaceStoredReports unpacks archivePath into a staging dir inside dir
-// before removing existing reports, so unpack failures leave dir untouched.
-func replaceStoredReports(archivePath, dir string) (err error) {
-	_, statErr := os.Stat(dir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create reports dir: %w", err)
-	}
-
-	unpacked, mkErr := os.MkdirTemp(dir, ".gooze-pull-*")
-	if mkErr != nil {
-		return fmt.Errorf("create unpack dir: %w", mkErr)
-	}
-
-	defer func() {
-		_ = os.RemoveAll(unpacked)
-
-		if err != nil && errors.Is(statErr, os.ErrNotExist) {
-			_ = os.Remove(dir)
-		}
-	}()
-
+// replaceStoredReports unpacks archivePath into staging before removing old
+// reports from dir, keeping local run/ and shard_* directories untouched.
+func replaceStoredReports(archivePath, unpacked, dir string) error {
 	if err := unTarGz(archivePath, unpacked); err != nil {
 		return fmt.Errorf("unpack reports: %w", err)
 	}
 
-	return installUnpackedReports(unpacked, dir)
+	if err := stripReservedEntries(unpacked); err != nil {
+		return err
+	}
+
+	if err := removeStoredReports(dir); err != nil {
+		return err
+	}
+
+	if err := os.CopyFS(dir, os.DirFS(unpacked)); err != nil {
+		return fmt.Errorf("install reports: %w", err)
+	}
+
+	return nil
 }
 
-func installUnpackedReports(unpacked, dir string) error {
-	entries, err := os.ReadDir(unpacked)
+func stripReservedEntries(dir string) error {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("read unpacked reports: %w", err)
 	}
 
-	if err := removeStoredReports(dir, filepath.Base(unpacked)); err != nil {
-		return err
-	}
-
 	for _, entry := range entries {
-		if isReservedReportEntry(entry.Name()) {
+		if !isReservedReportEntry(entry.Name()) {
 			continue
 		}
 
-		if err := os.Rename(filepath.Join(unpacked, entry.Name()), filepath.Join(dir, entry.Name())); err != nil {
-			return fmt.Errorf("install reports: %w", err)
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return fmt.Errorf("remove reserved archive entry: %w", err)
 		}
 	}
 
@@ -236,15 +226,20 @@ func isReservedReportEntry(name string) bool {
 	return name == domain.RunDirName || strings.HasPrefix(name, domain.ShardDirPrefix)
 }
 
-// removeStoredReports empties dir except for skip, run/, and shard_* dirs.
-func removeStoredReports(dir, skip string) error {
+// removeStoredReports empties dir but for the shard dirs and the narrowed
+// run's dir, which wait for gooze report merge. A missing dir is empty.
+func removeStoredReports(dir string) error {
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
 	if err != nil {
 		return fmt.Errorf("read reports dir: %w", err)
 	}
 
 	for _, entry := range entries {
-		if entry.Name() == skip || (entry.IsDir() && isReservedReportEntry(entry.Name())) {
+		if entry.IsDir() && isReservedReportEntry(entry.Name()) {
 			continue
 		}
 
