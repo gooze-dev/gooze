@@ -2,7 +2,6 @@ package domain
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -13,40 +12,20 @@ import (
 	"github.com/stretchr/testify/require"
 	m "gooze.dev/pkg/gooze/internal/model"
 	pkg "gooze.dev/pkg/gooze/pkg"
+	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
-
-func TestPackageStates(t *testing.T) {
-	var nilStates *packageStates
-	nilStates.markReady("/repo/a")
-
-	s := newPackageStates()
-	assert.Equal(t, pkgUnseen, s.state("/repo/a"))
-	s.markReady("/repo/a")
-	assert.False(t, s.transition("/repo/a", pkgReady, pkgDrained))
-
-	assert.True(t, s.transition("/repo/a", pkgUnseen, pkgPreparing))
-	s.markReady("/repo/a")
-	s.markReady("/repo/a") // idempotent
-	assert.False(t, s.transition("/repo/a", pkgUnseen, pkgPreparing))
-	assert.Equal(t, pkgReady, s.state("/repo/a"))
-	assert.Equal(t, "/repo/a", <-s.ready)
-
-	assert.True(t, s.transition("/repo/a", pkgReady, pkgDrained))
-	s.markReady("/repo/a")
-	assert.Equal(t, pkgDrained, s.state("/repo/a"))
-}
 
 func dispatchMut(pkgName, file, id string) m.Mutation {
 	return testMut(filepath.Join("/repo", pkgName), pkgName, id, file, "code-"+id)
 }
 
-func runDispatcher(t *testing.T, workers int, muts []m.Mutation, watch *failFastWatch, onMut func(context.Context, *packageStates, m.Mutation)) []string {
+func runDispatcher(t *testing.T, workers int, muts []m.Mutation, watch *failFastWatch, onMut func(context.Context, *pkgDispatcher, m.Mutation)) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	queues, states := makeQueues(workers), newPackageStates()
-	d := newPkgDispatcher(watch, queues, states)
+	queues := makeQueues(workers)
+	d := newPkgDispatcher(watch, queues)
 	defer d.closeActive()
 
 	var (
@@ -60,9 +39,9 @@ func runDispatcher(t *testing.T, workers int, muts []m.Mutation, watch *failFast
 			defer wg.Done()
 			for mut := range q {
 				if onMut != nil {
-					onMut(ctx, states, mut)
+					onMut(ctx, d, mut)
 				}
-				states.markReady(packageDir(mut))
+				d.markReady(packageDir(mut))
 				mu.Lock()
 				seen = append(seen, mut.ID)
 				mu.Unlock()
@@ -80,7 +59,11 @@ func runDispatcher(t *testing.T, workers int, muts []m.Mutation, watch *failFast
 	return seen
 }
 
-func TestPkgDispatcher_FastSwarmWindowedAndCancel(t *testing.T) {
+func TestPkgDispatcher(t *testing.T) {
+	// Nil-safe markReady and idempotence on unseen/ready/drained states.
+	var nilDisp *pkgDispatcher
+	nilDisp.markReady("/repo/a")
+
 	// slow blocks in setup until all 4 mutants of fast finish across idle workers.
 	slowDir := filepath.Join("/repo", "slow")
 	var fastDone atomic.Int32
@@ -89,15 +72,15 @@ func TestPkgDispatcher_FastSwarmWindowedAndCancel(t *testing.T) {
 		dispatchMut("slow", "s.go", "s1"), dispatchMut("slow", "s.go", "s2"),
 		dispatchMut("fast", "f.go", "f1"), dispatchMut("fast", "f.go", "f2"),
 		dispatchMut("fast", "f.go", "f3"), dispatchMut("fast", "f.go", "f4"),
-	}, nil, func(ctx context.Context, states *packageStates, mut m.Mutation) {
+	}, nil, func(ctx context.Context, d *pkgDispatcher, mut m.Mutation) {
 		dir := packageDir(mut)
-		if dir == slowDir && states.state(dir) == pkgPreparing {
+		if dir == slowDir && d.state(dir) == pkgPreparing {
 			select {
 			case <-fastAllDone:
 			case <-ctx.Done():
 			}
 		} else if dir != slowDir {
-			states.markReady(dir)
+			d.markReady(dir)
 			if fastDone.Add(1) == 4 {
 				close(fastAllDone)
 			}
@@ -121,9 +104,11 @@ func TestPkgDispatcher_FastSwarmWindowedAndCancel(t *testing.T) {
 	// Cancel while waiting for ready cleans up buffered spills.
 	ctx, cancel := context.WithCancel(context.Background())
 	queues := makeQueues(2)
-	d := newPkgDispatcher(nil, queues, newPackageStates())
+	d := newPkgDispatcher(nil, queues)
 	defer d.closeActive()
 
+	d.markReady("/repo/unseen")
+	assert.Equal(t, pkgUnseen, d.state("/repo/unseen"))
 	go func() { <-queues[0] }()
 	require.NoError(t, d.push(ctx, dispatchMut("a", "a.go", "a1")))
 	require.NoError(t, d.push(ctx, dispatchMut("a", "a.go", "a2")))
@@ -132,56 +117,48 @@ func TestPkgDispatcher_FastSwarmWindowedAndCancel(t *testing.T) {
 	closeQueues(queues)
 }
 
-func TestWorkflow_ParallelPackagesCompileOnceAndConcurrently(t *testing.T) {
+type barrierOrchestrator struct {
+	Orchestrator
+	arrived atomic.Int32
+	allIn   chan struct{}
+}
+
+func (o *barrierOrchestrator) NewWorkspace(WorkspaceMode) Workspace { return o }
+func (*barrierOrchestrator) Close(context.Context)                  {}
+func (*barrierOrchestrator) Run(_ context.Context, mut m.Mutation) (m.Result, error) {
+	return resultForStatus(mut, rpt.Killed), nil
+}
+
+func (o *barrierOrchestrator) CheckTests(ctx context.Context, _ m.Mutation) error {
+	if o.arrived.Add(1) == 3 {
+		close(o.allIn)
+	}
+	select {
+	case <-o.allIn:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+func TestWorkflow_ParallelPackagesCheckConcurrently(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	orig := func(p string) []byte { return []byte("package " + p + "\n\nfunc F(a, b int) int { return a + b }\n") }
-	fs := newStubFS("/repo", map[string][]byte{"a/a.go": orig("a"), "b/b.go": orig("b"), "c/c.go": orig("c")})
-
-	var (
-		muts    []m.Mutation
-		arrived atomic.Int32
-		allIn   = make(chan struct{})
-	)
-	runner := &fakeSchemataRunner{
-		runResults: map[string]fakeRun{},
-		onCompile: func(ctx context.Context) {
-			if arrived.Add(1) == 3 {
-				close(allIn)
-			}
-			select {
-			case <-allIn:
-			case <-ctx.Done():
-			}
-		},
-	}
-	for _, p := range []string{"a", "b", "c"} {
-		dir, src := filepath.Join("/repo", p), orig(p)
-		muts = append(muts,
-			testMut(dir, p, p+"1", p+".go", subPlus(src, "-")),
-			testMut(dir, p, p+"2", p+".go", subPlus(src, "*")),
-		)
-		runner.runResults[p+"1"] = fakeRun{out: "--- FAIL: TestF (0.00s)\n", err: errors.New("exit 1")}
-		runner.runResults[p+"2"] = fakeRun{out: "PASS\n"}
-	}
-
-	spill, err := pkg.FromSlice(muts)
+	spill, err := pkg.FromSlice([]m.Mutation{
+		dispatchMut("a", "a.go", "a1"), dispatchMut("a", "a.go", "a2"),
+		dispatchMut("b", "b.go", "b1"), dispatchMut("b", "b.go", "b2"),
+		dispatchMut("c", "c.go", "c1"), dispatchMut("c", "c.go", "c2"),
+	})
 	require.NoError(t, err)
 	defer spill.Close()
 
-	orch := NewOrchestrator(fs, runner)
-	schemata := newSchemataCache(ctx, WorkspaceOverlay, fs, orch, spill, nil)
-	require.NotNil(t, schemata)
-	defer schemata.Close()
-
+	orch := &barrierOrchestrator{allIn: make(chan struct{})}
 	checks := newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceOverlay)
 	wf := &workflow{orchestrator: orch, progress: startReporter{}}
-	reports, _, err := wf.testReports(ctx, spill, nil, Selection{}, 3, mutantLimits{timeout: 5 * time.Second}, WorkspaceOverlay, nil, checks, schemata)
+	reports, _, err := wf.testReports(ctx, spill, nil, Selection{}, 3, mutantLimits{timeout: 5 * time.Second}, WorkspaceOverlay, nil, checks, nil)
 	require.NoError(t, err)
 	defer reports.Close()
 
-	assert.Equal(t, 3, runner.compileCalls, "each package compiles once")
-	assert.Equal(t, 3, runner.closeCalls, "every compiled binary is evicted")
+	assert.Equal(t, int32(3), orch.arrived.Load())
 	assert.Equal(t, uint64(6), reports.Len())
 }

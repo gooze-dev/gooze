@@ -1476,7 +1476,7 @@ func (w *workflow) testReports(
 	// hand a mutation to a thread whose worker is idle, giving true load balancing.
 	queues := makeQueues(effectiveThreads)
 	results := make(chan mutationOutcome, effectiveThreads)
-	states := newPackageStates()
+	dispatcher := newPkgDispatcher(watch, queues)
 
 	// A failed report write stops the dispatch of mutants.
 	dispatchCtx, stop := context.WithCancelCause(ctx)
@@ -1488,10 +1488,10 @@ func (w *workflow) testReports(
 
 	var group errgroup.Group
 
-	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, queues, states, results))
+	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, dispatcher, results))
 
 	for threadID := range effectiveThreads {
-		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, limits, workspace, checks, schemata, states, watch, results))
+		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, limits, workspace, checks, schemata, dispatcher, watch, results))
 	}
 
 	runErr := group.Wait()
@@ -1632,18 +1632,12 @@ func (w *workflow) dispatchMutations(
 	mutations pkg.FileSpill[m.Mutation],
 	gate *CoverageIndex,
 	watch *failFastWatch,
-	queues []chan m.Mutation,
-	states *packageStates,
+	d *pkgDispatcher,
 	results chan<- mutationOutcome,
 ) func() error {
 	return func() error {
-		defer closeQueues(queues)
-
-		var d *pkgDispatcher
-		if len(queues) > 1 {
-			d = newPkgDispatcher(watch, queues, states)
-			defer d.closeActive()
-		}
+		defer closeQueues(d.queues)
+		defer d.closeActive()
 
 		err := mutations.Range(func(_ uint64, mutation m.Mutation) error {
 			if watch.skips(mutation.Source.Key()) {
@@ -1662,13 +1656,9 @@ func (w *workflow) dispatchMutations(
 				return nil
 			}
 
-			if d != nil {
-				return d.push(ctx, mutation)
-			}
-
-			return dispatch(ctx, queues, mutation)
+			return d.push(ctx, mutation)
 		})
-		if err != nil || d == nil {
+		if err != nil {
 			return err
 		}
 
@@ -1746,7 +1736,7 @@ func (w *workflow) consumeMutations(
 	workspace WorkspaceMode,
 	checks *testChecks,
 	schemata *schemataCache,
-	states *packageStates,
+	dispatcher *pkgDispatcher,
 	watch *failFastWatch,
 	results chan<- mutationOutcome,
 ) func() error {
@@ -1761,7 +1751,7 @@ func (w *workflow) consumeMutations(
 				continue
 			}
 
-			outcome := w.runMutation(ctx, runWS, checks, states, mutation, threadID, limits)
+			outcome := w.runMutation(ctx, runWS, checks, dispatcher, mutation, threadID, limits)
 			// Recorded before the next mutation, so a stop starts no other test.
 			if outcome.result != nil {
 				watch.record(outcome.mutation, outcome.result)
@@ -1784,13 +1774,13 @@ func (w *workflow) runMutation(
 	ctx context.Context,
 	ws *schemataWorkspace,
 	checks *testChecks,
-	states *packageStates,
+	dispatcher *pkgDispatcher,
 	mutation m.Mutation,
 	threadID int,
 	limits mutantLimits,
 ) mutationOutcome {
 	dir := packageDir(mutation)
-	defer states.markReady(dir)
+	defer dispatcher.markReady(dir)
 	defer ws.schemata.finish(mutation)
 
 	if err := w.checkTests(ctx, checks, ws, mutation, limits.timeout); err != nil {
@@ -1810,7 +1800,7 @@ func (w *workflow) runMutation(
 
 	ws.schemata.prepare(ctx, mutation, limits.timeout)
 
-	states.markReady(dir)
+	dispatcher.markReady(dir)
 
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
 
