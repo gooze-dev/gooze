@@ -21,50 +21,32 @@ import (
 )
 
 func TestBuildFileSchemata(t *testing.T) {
-	original := []byte(`package sample
-
-func Add(a, b int) int {x := a + b
-	// pad so edit offset exceeds innerStart (making - differ from / and %)
-	return x + b
-}
-
-func Pad() int { return 999 }
-
-func Single(x int) int { return x + 1}
-
-const pkgConst = 1
-
-func WithLabel(xs []int) int {
-outer:
-	for _, x := range xs {
-		if x > 0 {
-			break outer
-		}
-	}
-	return 0
-}
-`)
-	mkEdit := func(id, old, rep string) mutantEdit {
-		start, end, r, ok := diffRange(original, []byte(strings.Replace(string(original), old, rep, 1)))
+	original := []byte("package sample\n" +
+		"func Add(a, b int) int {x := a + b\n\t// pad so edit offset exceeds innerStart\n\treturn x + b\n}\n" +
+		"func Pad() int { return 999 }\n" +
+		"func Single(x int) int { return x + 1}\n" +
+		"const pkgConst = 1\n" +
+		"func WithLabel(xs []int) int { outer: for _, x := range xs { if x > 0 { break outer } }; return 0 }\n")
+	mkEdit := func(src []byte, id, old, rep string) mutantEdit {
+		start, end, r, ok := diffRange(src, []byte(strings.Replace(string(src), old, rep, 1)))
 		require.True(t, ok)
 		return mutantEdit{id: id, start: start, end: end, repl: r}
 	}
 
 	edits := []mutantEdit{
-		mkEdit("m-const", "pkgConst = 1", "pkgConst = 0"),
-		mkEdit("m-sub", "x + b", "x - b"),
-		mkEdit("m-mul", "x + b", "x * b"),
-		mkEdit("m-start", "x := a + b", "y := a + b"),
-		mkEdit("m-single", "x + 1}", "x + 2}"),
-		mkEdit("m-label", "x > 0", "x >= 0"),
+		mkEdit(original, "m-const", "pkgConst = 1", "pkgConst = 0"),
+		mkEdit(original, "m-sub", "x + b", "x - b"),
+		mkEdit(original, "m-mul", "x + b", "x * b"),
+		mkEdit(original, "m-start", "x := a + b", "y := a + b"),
+		mkEdit(original, "m-single", "x + 1}", "x + 2}"),
+		mkEdit(original, "m-label", "x > 0", "x >= 0"),
 	}
 
 	pkgName, code, ranges, err := buildFileSchemata(original, edits, map[string]bool{"m-mul": true})
 	require.NoError(t, err)
 	assert.Equal(t, "sample", pkgName)
 
-	included := map[string]bool{}
-	lines := strings.Split(string(code), "\n")
+	included, lines := map[string]bool{}, strings.Split(string(code), "\n")
 	for _, r := range ranges {
 		included[r.id] = true
 		assert.Equal(t, "case "+strconv.Quote(r.id)+":", lines[r.start-1])
@@ -75,7 +57,6 @@ outer:
 	assert.Contains(t, string(code), "func Pad() int { return 999 }")
 	assert.Contains(t, string(code), "return x - b")
 	assert.Contains(t, string(code), "y := a + b")
-
 	_, parseErr := parser.ParseFile(token.NewFileSet(), "sample.go", code, 0)
 	require.NoError(t, parseErr)
 
@@ -89,17 +70,14 @@ outer:
 	_, _, _, err = buildFileSchemata([]byte("package ???"), edits, nil)
 	require.Error(t, err)
 
-	// Size cap boundary: body " return x + 1" is 13 bytes * 1 edit; check exact cap on 2 edits.
+	// Size cap boundary: 14-byte body * 2 edits = 28 bytes.
 	assert.Equal(t, 256*1024, maxSchemataFuncBytes)
 	origCap := maxSchemataFuncBytes
 	t.Cleanup(func() { maxSchemataFuncBytes = origCap })
 
 	small := []byte("package s\n\nfunc F(a, b int) int { return a + b }\n")
-	sEdits := []mutantEdit{
-		func() mutantEdit { s, e, r, _ := diffRange(small, []byte(strings.Replace(string(small), "+", "-", 1))); return mutantEdit{"m1", s, e, r} }(),
-		func() mutantEdit { s, e, r, _ := diffRange(small, []byte(strings.Replace(string(small), "+", "*", 1))); return mutantEdit{"m2", s, e, r} }(),
-	}
-	maxSchemataFuncBytes = 28 // 14-byte body * 2 edits
+	sEdits := []mutantEdit{mkEdit(small, "m1", "+", "-"), mkEdit(small, "m2", "+", "*")}
+	maxSchemataFuncBytes = 28
 	_, code, ranges, err = buildFileSchemata(small, sEdits, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, code)
