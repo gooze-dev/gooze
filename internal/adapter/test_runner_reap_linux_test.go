@@ -68,7 +68,7 @@ func TestReapOrphans_KillsTheGroupAndLeavesNoZombie(t *testing.T) {
 }
 
 func TestHelperStrayProcess(t *testing.T) {
-	if os.Getenv(strayHelperEnv) == "" {
+	if os.Getenv(strayHelperEnv) != "1" {
 		t.Skip("run by TestReapStrays_ReapsAnAdoptedProcessOfAnotherSession")
 	}
 
@@ -110,6 +110,31 @@ func TestReapStrays_ReapsAnAdoptedProcessOfAnotherSession(t *testing.T) {
 	reapStrays(procDir)
 
 	require.Empty(t, processState(stray))
+}
+
+func TestHelperLowerSessionStray(t *testing.T) {
+	if os.Getenv(strayHelperEnv) != "lower" {
+		t.Skip("run by TestReapStrays_ReapsAChildOfALowerSession")
+	}
+
+	cmd := exec.Command("true")
+	require.NoError(t, cmd.Start())
+	require.Eventually(t, func() bool { return processState(cmd.Process.Pid) == "Z" }, 5*time.Second, 10*time.Millisecond)
+
+	_, err := syscall.Setsid()
+	require.NoError(t, err)
+
+	reapStrays(procDir)
+
+	require.Empty(t, processState(cmd.Process.Pid))
+}
+
+func TestReapStrays_ReapsAChildOfALowerSession(t *testing.T) {
+	helper := exec.Command(os.Args[0], "-test.run=^TestHelperLowerSessionStray$")
+	helper.Env = append(os.Environ(), strayHelperEnv+"=lower")
+
+	out, err := helper.CombinedOutput()
+	require.NoError(t, err, string(out))
 }
 
 func TestReapStrays_LeavesTheChildrenOfThisSession(t *testing.T) {

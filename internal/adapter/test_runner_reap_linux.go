@@ -40,8 +40,8 @@ func reapStrays(procDir string) {
 			continue
 		}
 
-		sid, _, errno := syscall.RawSyscall(syscall.SYS_GETSID, uintptr(pid), unused, unused)
-		if errno == 0 && sid != session {
+		sid, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, uintptr(pid), unused, unused)
+		if sid != session {
 			_, _ = syscall.Wait4(pid, nil, syscall.WNOHANG, nil)
 		}
 	}
