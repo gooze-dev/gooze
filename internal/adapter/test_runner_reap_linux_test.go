@@ -68,15 +68,27 @@ func TestReapOrphans_KillsTheGroupAndLeavesNoZombie(t *testing.T) {
 }
 
 func TestHelperStrayProcess(t *testing.T) {
-	if os.Getenv(strayHelperEnv) != "1" {
-		t.Skip("run by TestReapStrays_ReapsAnAdoptedProcessOfAnotherSession")
+	switch os.Getenv(strayHelperEnv) {
+	case "1":
+		cmd := exec.Command("sleep", "0.3")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		require.NoError(t, cmd.Start())
+
+		fmt.Println("stray", cmd.Process.Pid)
+	case "lower":
+		cmd := exec.Command("true")
+		require.NoError(t, cmd.Start())
+		require.Eventually(t, func() bool { return processState(cmd.Process.Pid) == "Z" }, 5*time.Second, 10*time.Millisecond)
+
+		_, err := syscall.Setsid()
+		require.NoError(t, err)
+
+		reapStrays(procDir)
+
+		require.Empty(t, processState(cmd.Process.Pid))
+	default:
+		t.Skip("run by stray reaping tests")
 	}
-
-	cmd := exec.Command("sleep", "0.3")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	require.NoError(t, cmd.Start())
-
-	fmt.Println("stray", cmd.Process.Pid)
 }
 
 func spawnAdoptedStray(t *testing.T) int {
@@ -112,25 +124,8 @@ func TestReapStrays_ReapsAnAdoptedProcessOfAnotherSession(t *testing.T) {
 	require.Empty(t, processState(stray))
 }
 
-func TestHelperLowerSessionStray(t *testing.T) {
-	if os.Getenv(strayHelperEnv) != "lower" {
-		t.Skip("run by TestReapStrays_ReapsAChildOfALowerSession")
-	}
-
-	cmd := exec.Command("true")
-	require.NoError(t, cmd.Start())
-	require.Eventually(t, func() bool { return processState(cmd.Process.Pid) == "Z" }, 5*time.Second, 10*time.Millisecond)
-
-	_, err := syscall.Setsid()
-	require.NoError(t, err)
-
-	reapStrays(procDir)
-
-	require.Empty(t, processState(cmd.Process.Pid))
-}
-
 func TestReapStrays_ReapsAChildOfALowerSession(t *testing.T) {
-	helper := exec.Command(os.Args[0], "-test.run=^TestHelperLowerSessionStray$")
+	helper := exec.Command(os.Args[0], "-test.run=^TestHelperStrayProcess$")
 	helper.Env = append(os.Environ(), strayHelperEnv+"=lower")
 
 	out, err := helper.CombinedOutput()
@@ -148,34 +143,21 @@ func TestReapStrays_LeavesTheChildrenOfThisSession(t *testing.T) {
 }
 
 func TestCandidatePIDs(t *testing.T) {
-	// Missing self/task falls back to scanning procDir.
-	missingTask := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(missingTask, "42"), 0o750))
-	assert.ElementsMatch(t, []string{"42"}, candidatePIDs(missingTask))
-
-	// Empty self/task falls back to scanning procDir.
-	emptyTask := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(emptyTask, "self", "task"), 0o750))
-	require.NoError(t, os.Mkdir(filepath.Join(emptyTask, "42"), 0o750))
-	assert.ElementsMatch(t, []string{"42", "self"}, candidatePIDs(emptyTask))
-
-	// Missing children file under a task falls back (kernel without CONFIG_PROC_CHILDREN).
-	noChildren := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(noChildren, "self", "task", "1"), 0o750))
-	require.NoError(t, os.Mkdir(filepath.Join(noChildren, "42"), 0o750))
-	assert.ElementsMatch(t, []string{"42", "self"}, candidatePIDs(noChildren))
-
-	// Aggregates children across tasks and ignores unrelated top-level entries.
 	proc := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(proc, "99"), 0o750))
+	require.NoError(t, os.Mkdir(filepath.Join(proc, "42"), 0o750))
+	assert.ElementsMatch(t, []string{"42"}, candidatePIDs(proc), "missing self/task falls back")
 
-	for tid, body := range map[string]string{"1": "10 20\n", "2": "30"} {
-		dir := filepath.Join(proc, "self", "task", tid)
-		require.NoError(t, os.MkdirAll(dir, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "children"), []byte(body), 0o600))
-	}
+	taskDir := filepath.Join(proc, "self", "task")
+	require.NoError(t, os.MkdirAll(taskDir, 0o750))
+	assert.ElementsMatch(t, []string{"42", "self"}, candidatePIDs(proc), "empty self/task falls back")
 
-	assert.ElementsMatch(t, []string{"10", "20", "30"}, candidatePIDs(proc))
+	require.NoError(t, os.Mkdir(filepath.Join(taskDir, "1"), 0o750))
+	assert.ElementsMatch(t, []string{"42", "self"}, candidatePIDs(proc), "missing children file falls back")
+
+	require.NoError(t, os.Mkdir(filepath.Join(taskDir, "2"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(taskDir, "1", "children"), []byte("10 20\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(taskDir, "2", "children"), []byte("30"), 0o600))
+	assert.ElementsMatch(t, []string{"10", "20", "30"}, candidatePIDs(proc), "aggregates children across tasks")
 }
 
 func TestReapStrays_UsesChildrenFastPathAndFallsBackToProcScan(t *testing.T) {
