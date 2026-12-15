@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -457,6 +458,7 @@ func (*stubFallbackWorkspace) Close(context.Context) {}
 
 type stubSchemataFS struct {
 	SourceFSAdapter
+	mu      sync.Mutex
 	files   map[string][]byte
 	reads   map[string]int
 	rootErr error
@@ -471,6 +473,8 @@ func newStubFS(base string, relFiles map[string][]byte) *stubSchemataFS {
 }
 
 func (f *stubSchemataFS) ReadFile(_ context.Context, path m.Path) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.reads[string(path)]++
 	data, ok := f.files[string(path)]
 	if !ok {
@@ -483,6 +487,20 @@ func (f *stubSchemataFS) FindProjectRoot(_ context.Context, _ m.Path) (m.Path, e
 	return "/repo", f.rootErr
 }
 
+func (*stubSchemataFS) CreateTempDir(_ context.Context, _ string) (m.Path, error) {
+	return "/tmp/ovl", nil
+}
+
+func (*stubSchemataFS) JoinPath(_ context.Context, elem ...string) m.Path {
+	return m.Path(filepath.Join(elem...))
+}
+
+func (*stubSchemataFS) WriteFile(_ context.Context, _ m.Path, _ []byte, _ os.FileMode) error {
+	return nil
+}
+
+func (*stubSchemataFS) RemoveAll(_ context.Context, _ m.Path) error { return nil }
+
 type fakeRun struct {
 	out string
 	err error
@@ -490,6 +508,7 @@ type fakeRun struct {
 
 type fakeSchemataRunner struct {
 	TestRunnerAdapter
+	mu              sync.Mutex
 	badIDs          []string
 	compileErr      error
 	onCompile       func(context.Context)
@@ -501,14 +520,23 @@ type fakeSchemataRunner struct {
 	runIDs          []string
 }
 
+func (*fakeSchemataRunner) RunGoTest(_ context.Context, _, _, _ string) (string, error) {
+	return "PASS\n", nil
+}
+
 func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string, files map[string][]byte) (CompiledPackage, string, error) {
+	r.mu.Lock()
 	r.compileCalls++
+	attempt := r.compileCalls
 	_, r.lastHasDeadline = ctx.Deadline()
 	r.lastFiles = files
-	if r.onCompile != nil {
-		r.onCompile(ctx)
+	hook := r.onCompile
+	r.mu.Unlock()
+
+	if hook != nil {
+		hook(ctx)
 	}
-	if r.compileCalls > 10 {
+	if attempt > 10 {
 		panic("unexpected retry loop in CompilePackage")
 	}
 	if r.compileErr != nil {
@@ -531,12 +559,16 @@ func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string,
 }
 
 func (r *fakeSchemataRunner) Run(_ context.Context, mutantID string, _ []string) (string, error) {
+	r.mu.Lock()
 	r.runIDs = append(r.runIDs, mutantID)
 	res := r.runResults[mutantID]
+	r.mu.Unlock()
 	return res.out, res.err
 }
 
 func (r *fakeSchemataRunner) Close() error {
+	r.mu.Lock()
 	r.closeCalls++
+	r.mu.Unlock()
 	return nil
 }

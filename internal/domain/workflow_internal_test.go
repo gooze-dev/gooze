@@ -302,6 +302,8 @@ func (w *deadlineWorkspace) CheckTests(context.Context, m.Mutation) error {
 type startReporter struct{ Reporter }
 
 func (startReporter) DisplayStartingTestInfo(context.Context, m.Mutation, int) {}
+func (startReporter) DisplayCompletedTestInfo(context.Context, m.Mutation, m.Result) {
+}
 
 func TestRunMutation_TimeoutDerivedFromThePackagesBaseline(t *testing.T) {
 	source := rpt.Source{Origin: &rpt.File{FullPath: "/p/a.go", ShortPath: "a.go"}, Test: &rpt.File{FullPath: "/p/a_test.go"}}
@@ -320,7 +322,7 @@ func TestRunMutation_TimeoutDerivedFromThePackagesBaseline(t *testing.T) {
 			checks := newTestChecks(baselinePolicy{runs: 1, timeoutFactor: tc.factor}, TestSelectionPackage, WorkspaceOverlay)
 
 			started := time.Now()
-			outcome := w.runMutation(context.Background(), (*schemataCache)(nil).wrap(ws), checks, mutation, 0, mutantLimits{timeout: time.Hour})
+			outcome := w.runMutation(context.Background(), (*schemataCache)(nil).wrap(ws), checks, nil, mutation, 0, mutantLimits{timeout: time.Hour})
 			require.NoError(t, outcome.err)
 
 			assert.WithinDuration(t, started.Add(tc.want), ws.deadline, 5*time.Second)
