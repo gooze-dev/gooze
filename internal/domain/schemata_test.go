@@ -222,6 +222,7 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	// Nil/missing-source guards.
 	var nilCache *schemataCache
 	nilCache.prepare(ctx, mut1, 0)
+	nilCache.finish(mut1)
 	nilCache.Close()
 	_, handled = nilCache.run(ctx, mut1)
 	assert.False(t, handled)
@@ -256,10 +257,26 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.True(t, handled)
 	assert.Equal(t, rpt.Timeout, resCanceled[mgen.Arithmetic][0].Status)
 
+	// Per-package eviction: untracked and non-final mutants keep the binary alive; final mutant closes it.
+	cache.finish(m.Mutation{ID: "untracked", Source: source})
+	cache.finish(mut1)
+	cache.finish(mut2)
+	cache.finish(mut3)
+	assert.Equal(t, 0, runner.closeCalls)
+	assert.Equal(t, schemataReady, entry.state)
+
+	cache.finish(mut4)
+	assert.Equal(t, 1, runner.closeCalls)
+	assert.Equal(t, schemataClosed, entry.state)
+
+	// Extra finish below zero does not close again.
+	entry.state = schemataPending
+	cache.finish(mut1)
+	assert.Equal(t, schemataPending, entry.state)
+
+	// Running after close hits the non-ready state switch and falls back; Close is idempotent.
 	cache.Close()
 	assert.Equal(t, schemataClosed, entry.state)
-	assert.Equal(t, 1, runner.closeCalls)
-	// Running after Close hits the non-ready state switch and falls back; Close is idempotent.
 	_, handled = cache.run(ctx, mut1)
 	assert.False(t, handled)
 	cache.Close()

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	m "gooze.dev/pkg/gooze/internal/model"
@@ -58,12 +59,14 @@ const (
 )
 
 type pkgSchemata struct {
-	once     sync.Once
-	state    schemataState
-	pkgDir   string
-	compiled CompiledPackage
-	included map[string]bool
-	byFile   map[string][]mutantEdit
+	once      sync.Once
+	state     schemataState
+	pkgDir    string
+	compiled  CompiledPackage
+	included  map[string]bool
+	byFile    map[string][]mutantEdit
+	tracked   map[string]bool
+	remaining atomic.Int64
 }
 
 func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSAdapter, orch Orchestrator, mutations pkg.FileSpill[m.Mutation], gate *CoverageIndex) *schemataCache {
@@ -109,6 +112,10 @@ func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSA
 		return nil
 	}
 
+	for _, entry := range pkgs {
+		entry.remaining.Store(int64(len(entry.tracked)))
+	}
+
 	return &schemataCache{fs: fs, runner: runner, pkgs: pkgs}
 }
 
@@ -137,11 +144,12 @@ func indexMutation(pkgs map[string]*pkgSchemata, mut m.Mutation, gate *CoverageI
 
 	entry := pkgs[dir]
 	if entry == nil {
-		entry = &pkgSchemata{pkgDir: dir, byFile: map[string][]mutantEdit{}}
+		entry = &pkgSchemata{pkgDir: dir, byFile: map[string][]mutantEdit{}, tracked: map[string]bool{}}
 		pkgs[dir] = entry
 	}
 
 	entry.byFile[filePath] = append(entry.byFile[filePath], mutantEdit{id: mut.ID, start: start, end: end, repl: repl})
+	entry.tracked[mut.ID] = true
 }
 
 func (c *schemataCache) entry(mutation m.Mutation) *pkgSchemata {
@@ -281,6 +289,19 @@ func (c *schemataCache) run(ctx context.Context, mutation m.Mutation) (m.Result,
 	return resultForOutcome(mutation, status, killedBy), true
 }
 
+// finish releases a package's compiled binary once its last indexed mutant
+// completes, so large multi-package runs don't accumulate binaries in /tmp.
+func (c *schemataCache) finish(mutation m.Mutation) {
+	entry := c.entry(mutation)
+	if entry == nil || !entry.tracked[mutation.ID] {
+		return
+	}
+
+	if entry.remaining.Add(-1) == 0 {
+		entry.close()
+	}
+}
+
 // Close removes every compiled schemata binary and temp directory.
 func (c *schemataCache) Close() {
 	if c == nil {
@@ -288,15 +309,19 @@ func (c *schemataCache) Close() {
 	}
 
 	for _, entry := range c.pkgs {
-		switch entry.state {
-		case schemataReady:
-			_ = entry.compiled.Close()
-		default:
-		}
-
-		entry.byFile = nil
-		entry.state = schemataClosed
+		entry.close()
 	}
+}
+
+func (e *pkgSchemata) close() {
+	switch e.state {
+	case schemataReady:
+		_ = e.compiled.Close()
+	default:
+	}
+
+	e.byFile = nil
+	e.state = schemataClosed
 }
 
 type schemataWorkspace struct {
