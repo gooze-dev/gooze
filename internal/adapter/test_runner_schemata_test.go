@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,13 +30,19 @@ func TestAdd(t *testing.T) {
 		t.Fatal("wrong sum")
 	}
 }
+
+func TestOther(t *testing.T) {}
 `)
 
 	ovDir := t.TempDir()
 	mutated := filepath.Join(ovDir, "calc.go")
 	helper := filepath.Join(ovDir, "gooze_schemata_active.go")
 	overlay := filepath.Join(ovDir, "overlay.json")
-	binPath := filepath.Join(ovDir, "calc.test")
+	binName := "calc.test"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	binPath := filepath.Join(ovDir, binName)
 
 	write(mutated, `package calc
 
@@ -63,14 +70,18 @@ default:
 	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", nil)
 	require.Error(t, err)
 	assert.Contains(t, out, "--- FAIL: TestAdd")
+
+	// Selecting only TestOther passes even with the mutant active.
+	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", []string{"TestOther"})
+	require.NoError(t, err, "selected run output: %s", out)
+
+	// Skipping TestAdd passes even with the mutant active.
+	runner.SkipTests(".", []string{"TestAdd"})
+	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", nil)
+	require.NoError(t, err, "skipped run output: %s", out)
 }
 
-func TestSplitSchemataFlags(t *testing.T) {
-	build, test, ok := splitSchemataFlags([]string{"-tags=integration", "-short", "-skip=TestSlow", "-test.parallel=2"})
-	require.True(t, ok)
-	assert.Equal(t, []string{"-tags=integration"}, build)
-	assert.Equal(t, []string{"-test.short", "-test.skip=TestSlow", "-test.parallel=2"}, test)
-
-	_, _, ok = splitSchemataFlags([]string{"-customflag=1"})
-	assert.False(t, ok)
+func TestBinaryTestFlags(t *testing.T) {
+	got := binaryTestFlags([]string{"-tags=integration", "-race", "-short", "-skip=TestSlow", "-test.parallel=2"})
+	assert.Equal(t, []string{"-test.short", "-test.skip=TestSlow", "-test.parallel=2"}, got)
 }
