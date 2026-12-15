@@ -8,7 +8,6 @@ import (
 	"go/token"
 	"log/slog"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,23 +19,30 @@ import (
 	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
 
-// SchemataEnvVar activates one mutant in a compiled schemata test binary, and
-// SchemataIdent is the package-level variable generated to read it.
+// SchemataEnvVar activates one mutant in a compiled schemata test binary,
+// SchemataIdent is the generated variable reading it, and SchemataFilePrefix
+// marks rewritten overlay files so compiler diagnostics match only them.
 const (
-	SchemataEnvVar = "GOOZE_ACTIVE_MUTANT"
-	SchemataIdent  = "__goozeActiveMutant"
+	SchemataEnvVar     = "GOOZE_ACTIVE_MUTANT"
+	SchemataIdent      = "__goozeActiveMutant"
+	SchemataFilePrefix = "gooze_m_"
 )
 
 // shortcut: functions whose expanded schemata exceeds 256 KiB fall back to per-mutant overlay; batch per-function if large functions dominate.
 var maxSchemataFuncBytes = 256 << 10
 
-var schemataDiagRe = regexp.MustCompile(`([^/\s\\:]+):(\d+):`)
+var schemataDiagRe = regexp.MustCompile(SchemataFilePrefix + `([^/\s\\:]+):(\d+):`)
+
+// CompiledPackage is a compiled schemata test binary owned by the runner.
+type CompiledPackage interface {
+	Run(ctx context.Context, mutantID string, selectedTests []string) (output string, err error)
+	Close() error
+}
 
 // SchemataTestRunner compiles a package's test binary once with rewritten
-// overlay sources and runs it per mutant with SchemataEnvVar set.
+// overlay sources.
 type SchemataTestRunner interface {
-	CompileTestBinary(ctx context.Context, workDir, pkgDir, pkgName string, files map[string][]byte) (binPath, output string, err error)
-	RunTestBinary(ctx context.Context, workDir, pkgDir, binaryPath, mutantID string, selectedTests []string) (output string, err error)
+	CompilePackage(ctx context.Context, workDir, pkgDir, pkgName string, files map[string][]byte) (CompiledPackage, string, error)
 }
 
 type mutantEdit struct {
@@ -197,16 +203,15 @@ type schemataState int
 
 const (
 	schemataPending schemataState = iota // indexed; byFile and originals hold pending inputs
-	schemataReady                        // compiled; workDir, binPath and included are set
+	schemataReady                        // compiled; compiled and included are set
 	schemataClosed                       // skipped, failed, or closed; mutants fall back to overlay
 )
 
 type pkgSchemata struct {
 	once      sync.Once
 	state     schemataState
-	workDir   string
 	pkgDir    string
-	binPath   string
+	compiled  CompiledPackage
 	included  map[string]bool
 	byFile    map[string][]mutantEdit
 	originals map[string][]byte
@@ -287,9 +292,9 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 			break
 		}
 
-		binPath, output, compileErr := c.runner.CompileTestBinary(ctx, string(root), entry.pkgDir, pkgName, files)
+		compiled, output, compileErr := c.runner.CompilePackage(ctx, string(root), entry.pkgDir, pkgName, files)
 		if compileErr == nil {
-			entry.workDir, entry.binPath, entry.included = string(root), binPath, included
+			entry.compiled, entry.included = compiled, included
 			entry.state = schemataReady
 
 			slog.Info("Compiled package mutant schemata", "package", packageOf(sample.Source.Origin.ShortPath), "mutants", len(included))
@@ -364,7 +369,7 @@ func (c *schemataCache) run(ctx context.Context, mutation m.Mutation) (m.Result,
 		return resultForStatus(mutation, rpt.Timeout), true
 	}
 
-	output, testErr := c.runner.RunTestBinary(ctx, entry.workDir, entry.pkgDir, entry.binPath, mutation.ID, selectedTests(ctx))
+	output, testErr := entry.compiled.Run(ctx, mutation.ID, selectedTests(ctx))
 	status, killedBy := classifyMutantOutput(ctx, output, testErr, m.Path(mutation.Source.Origin.FullPath))
 
 	return resultForOutcome(mutation, status, killedBy), true
@@ -379,7 +384,7 @@ func (c *schemataCache) Close() {
 	for _, entry := range c.pkgs {
 		switch entry.state {
 		case schemataReady:
-			_ = os.RemoveAll(filepath.Dir(entry.binPath))
+			_ = entry.compiled.Close()
 		default:
 		}
 

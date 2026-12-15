@@ -26,37 +26,41 @@ func TestLocalTestRunnerAdapter_SchemataCompileAndRun(t *testing.T) {
 	rewritten := []byte("package calc\nfunc Add(a, b int) int {\nswitch __goozeActiveMutant {\ncase \"m-sub\":\nreturn a - b\ndefault:\nreturn a + b\n}\n}\n")
 
 	runner := NewLocalTestRunnerAdapter()
-	binPath, out, err := runner.CompileTestBinary(context.Background(), root, root, "calc", map[string][]byte{source: rewritten})
+	compiled, out, err := runner.CompilePackage(context.Background(), root, root, "calc", map[string][]byte{source: rewritten})
 	require.NoError(t, err, "compile output: %s", out)
-	defer os.RemoveAll(filepath.Dir(binPath))
 
-	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "", nil)
+	out, err = compiled.Run(context.Background(), "", nil)
 	require.NoError(t, err, "default run: %s", out)
 
-	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", nil)
+	out, err = compiled.Run(context.Background(), "m-sub", nil)
 	require.Error(t, err)
 	assert.Contains(t, out, "--- FAIL: TestAdd")
 
-	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", []string{"TestOther"})
+	out, err = compiled.Run(context.Background(), "m-sub", []string{"TestOther"})
 	require.NoError(t, err, "selected run: %s", out)
 
 	runner.SkipTests(".", []string{"TestAdd"})
-	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", nil)
+	out, err = compiled.Run(context.Background(), "m-sub", nil)
 	require.NoError(t, err, "skipped run: %s", out)
 
+	tmpDir := compiled.(*compiledPackage).tmpDir
+	require.NoError(t, compiled.Close())
+	_, statErr := os.Stat(tmpDir)
+	assert.ErrorIs(t, statErr, os.ErrNotExist)
+
 	// Compile failure cleans up temp dir and returns error.
-	badBin, _, err := runner.CompileTestBinary(context.Background(), root, root, "calc", map[string][]byte{source: []byte("package calc\nfunc Broken(")})
+	badPkg, _, err := runner.CompilePackage(context.Background(), root, root, "calc", map[string][]byte{source: []byte("package calc\nfunc Broken(")})
 	require.Error(t, err)
-	assert.Empty(t, badBin)
+	assert.Nil(t, badPkg)
 
 	// Package with no test files produces no binary and returns error.
 	noTests := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(noTests, "go.mod"), []byte("module nt\n\ngo 1.26\n"), 0o600))
 	ntSrc := filepath.Join(noTests, "nt.go")
 	require.NoError(t, os.WriteFile(ntSrc, []byte("package nt\nfunc F() int { return 1 }\n"), 0o600))
-	ntBin, _, err := runner.CompileTestBinary(context.Background(), noTests, noTests, "nt", map[string][]byte{ntSrc: []byte("package nt\nfunc F() int { return 1 }\n")})
+	ntPkg, _, err := runner.CompilePackage(context.Background(), noTests, noTests, "nt", map[string][]byte{ntSrc: []byte("package nt\nfunc F() int { return 1 }\n")})
 	require.Error(t, err)
-	assert.Empty(t, ntBin)
+	assert.Nil(t, ntPkg)
 }
 
 func TestSchemataHelpers(t *testing.T) {

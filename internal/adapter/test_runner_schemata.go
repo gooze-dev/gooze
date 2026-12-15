@@ -23,19 +23,29 @@ var schemataTestFlags = []string{
 	"run", "short", "shuffle", "skip", "timeout", "v",
 }
 
-// CompileTestBinary writes files and the schemata env helper into a temporary
-// overlay and builds pkgDir's test binary once using `go test -c`. On success
-// the caller owns removing filepath.Dir(binPath).
-func (a *LocalTestRunnerAdapter) CompileTestBinary(ctx context.Context, workDir, pkgDir, pkgName string, files map[string][]byte) (string, string, error) {
+const schemataFilePerm = 0o600
+
+// compiledPackage owns a compiled schemata test binary and its temporary dir.
+type compiledPackage struct {
+	adapter *LocalTestRunnerAdapter
+	workDir string
+	pkgDir  string
+	tmpDir  string
+	binPath string
+}
+
+// CompilePackage writes files and the schemata env helper into a temporary
+// overlay and compiles pkgDir's test binary once using `go test -c`.
+func (a *LocalTestRunnerAdapter) CompilePackage(ctx context.Context, workDir, pkgDir, pkgName string, files map[string][]byte) (domain.CompiledPackage, string, error) {
 	tmpDir, err := os.MkdirTemp("", "gooze-schemata-*")
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 
 	overlayPath, err := writeSchemataOverlay(tmpDir, pkgDir, pkgName, files)
 	if err != nil {
 		_ = os.RemoveAll(tmpDir)
-		return "", "", err
+		return nil, "", err
 	}
 
 	binPath := filepath.Join(tmpDir, schemataBinaryName(runtime.GOOS))
@@ -49,18 +59,48 @@ func (a *LocalTestRunnerAdapter) CompileTestBinary(ctx context.Context, workDir,
 
 	if err := errors.Join(compileErr, statErr); err != nil {
 		_ = os.RemoveAll(tmpDir)
-		return "", output, err
+		return nil, output, err
 	}
 
-	return binPath, output, nil
+	return &compiledPackage{
+		adapter: a,
+		workDir: workDir,
+		pkgDir:  pkgDir,
+		tmpDir:  tmpDir,
+		binPath: binPath,
+	}, output, nil
+}
+
+// Run executes the precompiled test binary in pkgDir with SchemataEnvVar set
+// to mutantID.
+func (p *compiledPackage) Run(ctx context.Context, mutantID string, selectedTests []string) (string, error) {
+	args := []string{"-test.v", "-test.failfast"}
+	if len(selectedTests) > 0 { //gooze:ignore comparison
+		args = append(args, "-test.run="+exactMatchPattern(selectedTests))
+	}
+
+	args = append(args, p.adapter.mergeSkipFlags(p.workDir, filepath.Join(p.pkgDir, "_.go"), "-test.skip", binaryTestFlags(p.adapter.flags))...)
+	cmd := newCommand(ctx, p.pkgDir, p.binPath, args...)
+
+	testTmp := testTempDir()
+	defer os.RemoveAll(testTmp) //nolint:errcheck // best effort cleanup.
+
+	cmd.Env = append(os.Environ(), "TMPDIR="+testTmp, domain.SchemataEnvVar+"="+mutantID)
+
+	return p.adapter.runCommand(cmd, []string{testTmp})
+}
+
+// Close removes the temporary directory holding the compiled binary and overlay.
+func (p *compiledPackage) Close() error {
+	return os.RemoveAll(p.tmpDir)
 }
 
 func writeSchemataOverlay(tmpDir, pkgDir, pkgName string, files map[string][]byte) (string, error) {
 	replace := make(map[string]string, len(files)+1)
 
 	for origPath, code := range files {
-		dst := filepath.Join(tmpDir, filepath.Base(origPath))
-		if err := os.WriteFile(dst, code, 0o600); err != nil {
+		dst := filepath.Join(tmpDir, domain.SchemataFilePrefix+filepath.Base(origPath))
+		if err := os.WriteFile(dst, code, schemataFilePerm); err != nil {
 			return "", err
 		}
 
@@ -77,7 +117,7 @@ func writeSchemataOverlay(tmpDir, pkgDir, pkgName string, files map[string][]byt
 	overlayBytes, _ := json.Marshal(struct{ Replace map[string]string }{Replace: replace})
 	overlayPath := filepath.Join(tmpDir, "overlay.json")
 
-	if err := errors.Join(os.WriteFile(helperPath, helperSrc, 0o600), os.WriteFile(overlayPath, overlayBytes, 0o600)); err != nil {
+	if err := errors.Join(os.WriteFile(helperPath, helperSrc, schemataFilePerm), os.WriteFile(overlayPath, overlayBytes, schemataFilePerm)); err != nil {
 		return "", err
 	}
 
@@ -90,25 +130,6 @@ func schemataBinaryName(goos string) string {
 	}
 
 	return "pkg.test"
-}
-
-// RunTestBinary executes a precompiled test binary in pkgDir with
-// SchemataEnvVar set to mutantID.
-func (a *LocalTestRunnerAdapter) RunTestBinary(ctx context.Context, workDir, pkgDir, binaryPath, mutantID string, selectedTests []string) (string, error) {
-	args := []string{"-test.v", "-test.failfast"}
-	if len(selectedTests) > 0 { //gooze:ignore comparison
-		args = append(args, "-test.run="+exactMatchPattern(selectedTests))
-	}
-
-	args = append(args, a.mergeSkipFlags(workDir, filepath.Join(pkgDir, "_.go"), "-test.skip", binaryTestFlags(a.flags))...)
-	cmd := newCommand(ctx, pkgDir, binaryPath, args...)
-
-	testTmp := testTempDir()
-	defer os.RemoveAll(testTmp) //nolint:errcheck // best effort cleanup.
-
-	cmd.Env = append(os.Environ(), "TMPDIR="+testTmp, domain.SchemataEnvVar+"="+mutantID)
-
-	return a.runCommand(cmd, []string{testTmp})
 }
 
 // binaryTestFlags keeps standard go test flags normalized to -test.<name>,

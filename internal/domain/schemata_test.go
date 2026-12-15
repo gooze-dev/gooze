@@ -135,7 +135,7 @@ func TestDiffRangeAndOffendingMutants(t *testing.T) {
 	byBase := map[string][]mutantLineRange{
 		"a.go": {{id: "m1", start: 10, end: 14}, {id: "m2", start: 15, end: 19}, {id: "m3", start: 20, end: 24}},
 	}
-	out := "/tmp/a.go:10:5: start\n/tmp/a.go:17:5: mid\n/tmp/a.go:24:5: end\n/tmp/other.go:10:5: skip\n"
+	out := "/tmp/gooze_m_a.go:10:5: start\n/tmp/gooze_m_a.go:17:5: mid\n/tmp/gooze_m_a.go:24:5: end\n/dep/a.go:10:5: unrelated dep file with same basename\n"
 	assert.Equal(t, map[string]bool{"m1": true, "m2": true, "m3": true}, offendingMutants(out, byBase))
 }
 
@@ -164,7 +164,6 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 
 	fs := &stubSchemataFS{root: m.Path(root), reads: map[string]int{}}
 	runner := &fakeSchemataRunner{
-		t:            t,
 		badByAttempt: []string{"m3", "m4"},
 		runResults: map[string]struct {
 			out string
@@ -249,15 +248,14 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.True(t, handled)
 	assert.Equal(t, rpt.Timeout, resCanceled[mgen.Arithmetic][0].Status)
 
-	binDir := filepath.Dir(entry.binPath)
 	cache.Close()
 	assert.Equal(t, schemataClosed, entry.state)
-	_, statErr := os.Stat(binDir)
-	assert.ErrorIs(t, statErr, os.ErrNotExist)
+	assert.Equal(t, 1, runner.closeCalls)
 	// Running after Close hits the non-ready state switch and falls back; Close is idempotent.
 	_, handled = cache.run(ctx, mut1)
 	assert.False(t, handled)
 	cache.Close()
+	assert.Equal(t, 1, runner.closeCalls)
 }
 
 func TestSchemataCache_FallbackCases(t *testing.T) {
@@ -351,7 +349,7 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 			defer spill.Close()
 
 			fs := &stubSchemataFS{root: m.Path(root), rootErr: tc.rootErr, reads: map[string]int{}}
-			runner := &fakeSchemataRunner{t: t, compileErr: tc.compileErr}
+			runner := &fakeSchemataRunner{compileErr: tc.compileErr}
 			cache := newSchemataCache(ctx, WorkspaceOverlay, fs, runner, spill, nil)
 			cache.prepare(ctx, muts[0])
 
@@ -388,7 +386,7 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, badSpill.Close())
 		fs := &stubSchemataFS{root: m.Path(root), reads: map[string]int{}}
-		runner := &fakeSchemataRunner{t: t}
+		runner := &fakeSchemataRunner{}
 		assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, runner, badSpill, nil))
 
 		mutA1 := mk("a1", "a.go", strings.Replace(string(origA), "+", "-", 1))
@@ -446,10 +444,10 @@ func (f *stubSchemataFS) FindProjectRoot(_ context.Context, _ m.Path) (m.Path, e
 
 type fakeSchemataRunner struct {
 	plainTestCommand
-	t            *testing.T
 	badByAttempt []string
 	compileErr   error
 	compileCalls int
+	closeCalls   int
 	lastFiles    map[string][]byte
 	runResults   map[string]struct {
 		out string
@@ -457,15 +455,15 @@ type fakeSchemataRunner struct {
 	}
 }
 
-func (r *fakeSchemataRunner) CompileTestBinary(_ context.Context, _, _, _ string, files map[string][]byte) (string, string, error) {
+func (r *fakeSchemataRunner) CompilePackage(_ context.Context, _, _, _ string, files map[string][]byte) (CompiledPackage, string, error) {
 	r.compileCalls++
 	r.lastFiles = files
 	if r.compileCalls > 10 {
-		panic("unexpected retry loop in CompileTestBinary")
+		panic("unexpected retry loop in CompilePackage")
 	}
 
 	if r.compileErr != nil {
-		return "", "fatal compiler error", r.compileErr
+		return nil, "fatal compiler error", r.compileErr
 	}
 
 	if r.compileCalls <= len(r.badByAttempt) {
@@ -473,21 +471,23 @@ func (r *fakeSchemataRunner) CompileTestBinary(_ context.Context, _, _, _ string
 		for origPath, code := range files {
 			for i, line := range strings.Split(string(code), "\n") {
 				if strings.Contains(line, strconv.Quote(badID)) {
-					return "", filepath.Base(origPath) + ":" + strconv.Itoa(i+1) + ":1: simulated error", errors.New("compile error")
+					return nil, SchemataFilePrefix + filepath.Base(origPath) + ":" + strconv.Itoa(i+1) + ":1: simulated error", errors.New("compile error")
 				}
 			}
 		}
 	}
 
-	dir, err := os.MkdirTemp(r.t.TempDir(), "bin-")
-	require.NoError(r.t, err)
-	binPath := filepath.Join(dir, "pkg.test")
-	require.NoError(r.t, os.WriteFile(binPath, []byte("bin"), 0o600))
-
-	return binPath, "", nil
+	return &fakeCompiledPackage{runner: r}, "", nil
 }
 
-func (r *fakeSchemataRunner) RunTestBinary(_ context.Context, _, _, _, mutantID string, _ []string) (string, error) {
-	res := r.runResults[mutantID]
+type fakeCompiledPackage struct{ runner *fakeSchemataRunner }
+
+func (p *fakeCompiledPackage) Run(_ context.Context, mutantID string, _ []string) (string, error) {
+	res := p.runner.runResults[mutantID]
 	return res.out, res.err
+}
+
+func (p *fakeCompiledPackage) Close() error {
+	p.runner.closeCalls++
+	return nil
 }
