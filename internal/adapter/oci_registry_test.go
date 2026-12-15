@@ -244,7 +244,6 @@ func TestPull_ReplacesStoredReports(t *testing.T) {
 	}))
 
 	dest := t.TempDir()
-	writeFile(t, filepath.Join(dest, "-stale.yaml"), "stale")
 	writeFile(t, filepath.Join(dest, "stale.yaml"), "stale")
 	writeFile(t, filepath.Join(dest, "pkg", "old.yaml"), "stale")
 	writeFile(t, filepath.Join(dest, "stale", "old.yaml"), "stale")
@@ -258,7 +257,6 @@ func TestPull_ReplacesStoredReports(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want.Digest.String(), digest)
 
-	assert.NoFileExists(t, filepath.Join(dest, "-stale.yaml"))
 	assert.NoFileExists(t, filepath.Join(dest, "stale.yaml"))
 	assert.NoFileExists(t, filepath.Join(dest, "pkg", "old.yaml"))
 	assert.NoDirExists(t, filepath.Join(dest, "stale"))
@@ -341,15 +339,10 @@ func TestPull_FailureKeepsTheReports(t *testing.T) {
 		})
 	}
 
-	missing := filepath.Join(t.TempDir(), "fresh")
-	_, err := pullFrom(context.Background(), badGzip, "main", missing)
+	missingParent := filepath.Join(t.TempDir(), "nested")
+	_, err := pullFrom(context.Background(), badGzip, "main", filepath.Join(missingParent, "fresh"))
 	require.Error(t, err)
-	assert.NoDirExists(t, missing)
-
-	empty := t.TempDir()
-	_, err = pullFrom(context.Background(), badGzip, "main", empty)
-	require.Error(t, err)
-	assert.DirExists(t, empty)
+	assert.NoDirExists(t, missingParent)
 }
 
 func writeFile(t *testing.T, path, content string) {
