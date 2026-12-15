@@ -221,12 +221,21 @@ func installUnpackedReports(unpacked, dir string) error {
 	}
 
 	for _, entry := range entries {
+		if isReservedReportEntry(entry.Name()) {
+			continue
+		}
+
 		if err := os.Rename(filepath.Join(unpacked, entry.Name()), filepath.Join(dir, entry.Name())); err != nil {
 			return fmt.Errorf("install reports: %w", err)
 		}
 	}
 
 	return nil
+}
+
+// isReservedReportEntry reports whether name is a local merge-pending entry.
+func isReservedReportEntry(name string) bool {
+	return name == domain.RunDirName || strings.HasPrefix(name, domain.ShardDirPrefix)
 }
 
 // removeStoredReports empties dir except for skip, run/, and shard_* dirs.
@@ -237,7 +246,7 @@ func removeStoredReports(dir, skip string) error {
 	}
 
 	for _, entry := range entries {
-		if entry.Name() == skip || (entry.IsDir() && (entry.Name() == domain.RunDirName || strings.HasPrefix(entry.Name(), domain.ShardDirPrefix))) {
+		if entry.Name() == skip || (entry.IsDir() && isReservedReportEntry(entry.Name())) {
 			continue
 		}
 

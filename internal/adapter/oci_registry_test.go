@@ -263,6 +263,35 @@ func TestPull_ReplacesStoredReports(t *testing.T) {
 	assert.FileExists(t, filepath.Join(dest, "run", "kept.yaml"), "a narrowed run waits for report merge")
 }
 
+func TestPull_SkipsReservedArchiveEntries(t *testing.T) {
+	for _, archive := range []map[string]string{
+		{"pkg/report.json": `{"ok":true}`, "run/from-archive.yaml": "poison", "shard_0/kept.yaml": "poison", "shard_1/injected.yaml": "poison"},
+		{"pkg/report.json": `{"ok":true}`, "run": "not a dir", "shard_0": "not a dir"},
+	} {
+		reg := memory.New()
+		pushRawReportsLayer(t, reg, gzipTarBytes(t, archive))
+
+		dest := t.TempDir()
+		writeFile(t, filepath.Join(dest, "run", "kept.yaml"), "local run")
+		writeFile(t, filepath.Join(dest, "shard_0", "kept.yaml"), "local shard")
+
+		_, err := pullFrom(context.Background(), reg, "main", dest)
+		require.NoError(t, err)
+
+		assert.FileExists(t, filepath.Join(dest, "pkg", "report.json"))
+		assert.NoFileExists(t, filepath.Join(dest, "run", "from-archive.yaml"))
+		assert.NoDirExists(t, filepath.Join(dest, "shard_1"))
+
+		runBody, err := os.ReadFile(filepath.Join(dest, "run", "kept.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, "local run", string(runBody))
+
+		shardBody, err := os.ReadFile(filepath.Join(dest, "shard_0", "kept.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, "local shard", string(shardBody))
+	}
+}
+
 func pushRawReportsLayer(t *testing.T, reg *memory.Store, payload []byte) {
 	t.Helper()
 
