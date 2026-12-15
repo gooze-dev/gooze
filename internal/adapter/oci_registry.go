@@ -188,20 +188,18 @@ func replaceStoredReports(archivePath, dir string) (err error) {
 		return fmt.Errorf("create reports dir: %w", err)
 	}
 
-	if errors.Is(statErr, os.ErrNotExist) {
-		defer func() {
-			if err != nil {
-				_ = os.Remove(dir)
-			}
-		}()
-	}
-
 	unpacked, err := os.MkdirTemp(dir, ".gooze-pull-*")
 	if err != nil {
 		return fmt.Errorf("create unpack dir: %w", err)
 	}
 
-	defer func() { _ = os.RemoveAll(unpacked) }()
+	defer func() {
+		_ = os.RemoveAll(unpacked)
+
+		if err != nil && errors.Is(statErr, os.ErrNotExist) {
+			_ = os.Remove(dir)
+		}
+	}()
 
 	if err := unTarGz(archivePath, unpacked); err != nil {
 		return fmt.Errorf("unpack reports: %w", err)
