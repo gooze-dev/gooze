@@ -162,17 +162,19 @@ func (c *schemataCache) entry(mutation m.Mutation) *pkgSchemata {
 
 // prepare lazily compiles the schemata test binary for mutation's package.
 func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation, timeout time.Duration) {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	c.prepareCtx(ctx, mutation)
+}
+
+func (c *schemataCache) prepareCtx(ctx context.Context, mutation m.Mutation) {
 	if entry := c.entry(mutation); entry != nil {
-		entry.once.Do(func() {
-			buildCtx, cancel := ctx, func() {}
-			if timeout > 0 {
-				buildCtx, cancel = context.WithTimeout(ctx, timeout)
-			}
-
-			defer cancel()
-
-			c.buildPackage(buildCtx, mutation, entry)
-		})
+		entry.once.Do(func() { c.buildPackage(ctx, mutation, entry) })
 	}
 }
 
@@ -386,15 +388,19 @@ func (w *schemataWorkspace) TestCoverage(ctx context.Context, mutation m.Mutatio
 // against it with GOOZE_ACTIVE_MUTANT="", falling back to the underlying
 // TestChecker when schemata is unavailable.
 func (w *schemataCheckingWorkspace) CheckTests(ctx context.Context, mutation m.Mutation) error {
-	w.schemata.prepare(ctx, mutation, 0)
+	w.schemata.prepareCtx(ctx, mutation)
 
 	if err := ctx.Err(); err != nil {
 		return failingTestsError(ctx, mutation, "", err)
 	}
 
-	if entry := w.schemata.entry(mutation); entry != nil && entry.state == schemataReady {
-		output, err := entry.compiled.Run(ctx, "", nil)
-		return failingTestsError(ctx, mutation, output, err)
+	if entry := w.schemata.entry(mutation); entry != nil {
+		switch entry.state {
+		case schemataReady:
+			output, err := entry.compiled.Run(ctx, "", nil)
+			return failingTestsError(ctx, mutation, output, err)
+		default:
+		}
 	}
 
 	return w.checker.CheckTests(ctx, mutation)

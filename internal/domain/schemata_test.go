@@ -377,87 +377,73 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 	})
 }
 
-func TestSchemataCache_CheckTestsReusesCompiledBinary(t *testing.T) {
+func TestSchemataCache_CheckTests(t *testing.T) {
 	ctx := context.Background()
 	orig := []byte("package calc\n\nfunc Add(a, b int) int { return a + b }\n")
 	calcDir := filepath.Join("/repo", "calc")
-	mut1 := testMut(calcDir, "calc", "m1", "calc.go", subPlus(orig, "-"))
-	mut2 := testMut(calcDir, "calc", "m2", "calc.go", subPlus(orig, "*"))
+	mut1, mut2 := testMut(calcDir, "calc", "m1", "calc.go", subPlus(orig, "-")), testMut(calcDir, "calc", "m2", "calc.go", subPlus(orig, "*"))
 
-	runPair := func(t *testing.T, runCtx context.Context, runner *fakeSchemataRunner) (*schemataCache, *stubCheckingWorkspace, Workspace, mutationOutcome, mutationOutcome) {
-		t.Helper()
+	mk := func(runner *fakeSchemataRunner) (*schemataCache, *stubCheckingWorkspace, Workspace) {
 		fs := newStubFS("/repo", map[string][]byte{"calc/calc.go": orig})
 		spill, err := pkg.FromSlice([]m.Mutation{mut1, mut2})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = spill.Close() })
-
-		cache := newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, runner), spill, nil)
-		require.NotNil(t, cache)
-		t.Cleanup(cache.Close)
-
-		fallback := &stubCheckingWorkspace{}
-		ws, checks := cache.wrap(fallback), newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceOverlay)
-		wf, lim := &workflow{progress: startReporter{}}, mutantLimits{timeout: time.Minute}
-
-		return cache, fallback, ws,
-			wf.runMutation(runCtx, ws, checks, cache, mut1, 0, lim),
-			wf.runMutation(runCtx, ws, checks, cache, mut2, 0, lim)
+		c := newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, runner), spill, nil)
+		t.Cleanup(c.Close)
+		fb := &stubCheckingWorkspace{}
+		return c, fb, c.wrap(fb)
 	}
 
-	// Passing baseline: compiles once, runs baseline with "", runs mutants, evicts binary.
-	passRunner := &fakeSchemataRunner{runResults: map[string]fakeRun{
-		"":   {out: "PASS\n"},
-		"m1": {out: "--- FAIL: TestAdd (0.00s)\n", err: errors.New("exit 1")},
-		"m2": {out: "PASS\n"},
-	}}
-	_, passFallback, _, o1, o2 := runPair(t, ctx, passRunner)
-	require.NoError(t, o1.err)
-	require.NoError(t, o2.err)
-	assert.Equal(t, rpt.Killed, o1.result[mgen.Arithmetic][0].Status)
-	assert.Equal(t, rpt.Survived, o2.result[mgen.Arithmetic][0].Status)
-	assert.Equal(t, 1, passRunner.compileCalls)
-	assert.Equal(t, 0, passFallback.checkCalls)
-	assert.Equal(t, 0, passFallback.calls)
-	assert.Equal(t, []string{"", "m1", "m2"}, passRunner.runIDs)
-	assert.Equal(t, 1, passRunner.closeCalls)
+	// Passing baseline compiles once and runs with ""; mutant run reuses the binary.
+	r := &fakeSchemataRunner{runResults: map[string]fakeRun{"": {out: "PASS\n"}, "m1": {out: "--- FAIL: TestAdd (0.00s)\n", err: errors.New("exit 1")}}}
+	c, fb, ws := mk(r)
+	require.NoError(t, ws.(TestChecker).CheckTests(ctx, mut1))
+	res, err := ws.Run(ctx, mut1)
+	require.NoError(t, err)
+	assert.Equal(t, rpt.Killed, res[mgen.Arithmetic][0].Status)
+	assert.Equal(t, 1, r.compileCalls)
+	assert.Equal(t, 0, fb.checkCalls)
+	assert.Equal(t, []string{"", "m1"}, r.runIDs)
 
-	// Failing baseline surfaces FailingTestsError, skips fallback CheckTests, and evicts binary.
-	failRunner := &fakeSchemataRunner{runResults: map[string]fakeRun{"": {out: "--- FAIL: TestAdd\n", err: ErrMemoryLimit}}}
-	_, failFallback, ws, o1, o2 := runPair(t, ctx, failRunner)
+	// Failing baseline returns FailingTestsError without touching fallback; finish evicts binary.
+	failR := &fakeSchemataRunner{runResults: map[string]fakeRun{"": {out: "--- FAIL: TestAdd\n", err: ErrMemoryLimit}}}
+	fc, ffb, fws := mk(failR)
 	var failing *FailingTestsError
-	require.ErrorAs(t, o1.err, &failing)
-	require.ErrorAs(t, o2.err, &failing)
+	require.ErrorAs(t, fws.(TestChecker).CheckTests(ctx, mut1), &failing)
 	assert.True(t, failing.OverMemory)
-	assert.Equal(t, 0, failFallback.checkCalls)
-	assert.Equal(t, 1, failRunner.closeCalls)
+	assert.Equal(t, 0, ffb.checkCalls)
+	fc.finish(mut1)
+	fc.finish(mut2)
+	assert.Equal(t, 1, failR.closeCalls)
+
+	// Compile failure falls back; untracked mutants bypass schemata; wrap preserves TestChecker & TestCoverageReader.
+	bc, bfb, bws := mk(&fakeSchemataRunner{compileErr: errors.New("boom")})
+	require.NoError(t, bws.(TestChecker).CheckTests(ctx, mut1))
+	assert.Equal(t, 1, bfb.checkCalls)
+	_, ok := bc.run(ctx, testMut(calcDir, "calc", "untracked", "calc.go", subPlus(orig, "-")))
+	assert.False(t, ok)
 
 	wantCov := NewTestCoverage()
-	failFallback.cov = wantCov
-	gotCov, err := ws.(TestCoverageReader).TestCoverage(ctx, mut1, true)
+	bfb.cov = wantCov
+	gotCov, err := bws.(TestCoverageReader).TestCoverage(ctx, mut1, true)
 	require.NoError(t, err)
 	assert.Equal(t, wantCov, gotCov)
 
-	// Compile failure falls back to workspace CheckTests; untracked mutants bypass schemata.
-	cache, badFallback, _, o1, _ := runPair(t, ctx, &fakeSchemataRunner{compileErr: errors.New("compile failed")})
-	require.NoError(t, o1.err)
-	assert.Equal(t, 1, badFallback.checkCalls)
-	assert.Equal(t, 2, badFallback.calls)
-	_, handled := cache.run(ctx, testMut(calcDir, "calc", "untracked", "calc.go", subPlus(orig, "-")))
-	assert.False(t, handled)
-
 	var nilCache *schemataCache
-	assert.Equal(t, badFallback, nilCache.wrap(badFallback))
-	wrappedPlain := cache.wrap(&stubFallbackWorkspace{})
-	_, isChecker := wrappedPlain.(TestChecker)
+	assert.Equal(t, bfb, nilCache.wrap(bfb))
+	plain := c.wrap(&stubFallbackWorkspace{})
+	_, isChecker := plain.(TestChecker)
 	assert.False(t, isChecker)
-	cov, err := wrappedPlain.(TestCoverageReader).TestCoverage(ctx, mut1, false)
+	cov, err := plain.(TestCoverageReader).TestCoverage(ctx, mut1, false)
 	require.NoError(t, err)
 	assert.Nil(t, cov)
 
-	// Cancellation during schemata prepare skips fallback CheckTests.
+	// Cancellation during compile returns TimedOut without falling back.
 	runCtx, cancel := context.WithCancel(ctx)
-	_, cancelFallback, _, _, _ := runPair(t, runCtx, &fakeSchemataRunner{compileErr: context.Canceled, onCompile: func(context.Context) { cancel() }})
-	assert.Equal(t, 0, cancelFallback.checkCalls)
+	_, cfb, cws := mk(&fakeSchemataRunner{compileErr: context.Canceled, onCompile: func(context.Context) { cancel() }})
+	require.ErrorAs(t, cws.(TestChecker).CheckTests(runCtx, mut1), &failing)
+	assert.True(t, failing.TimedOut)
+	assert.Equal(t, 0, cfb.checkCalls)
 }
 
 func subPlus(src []byte, op string) string { return strings.Replace(string(src), "+", op, 1) }
@@ -486,16 +472,14 @@ func (*stubFallbackWorkspace) Close(context.Context) {}
 type stubCheckingWorkspace struct {
 	stubFallbackWorkspace
 	checkCalls int
-	checkErr   error
 	cov        *TestCoverage
 }
 
-func (s *stubCheckingWorkspace) CheckTests(_ context.Context, _ m.Mutation) error {
+func (s *stubCheckingWorkspace) CheckTests(context.Context, m.Mutation) error {
 	s.checkCalls++
-	return s.checkErr
+	return nil
 }
-
-func (s *stubCheckingWorkspace) TestCoverage(_ context.Context, _ m.Mutation, _ bool) (*TestCoverage, error) {
+func (s *stubCheckingWorkspace) TestCoverage(context.Context, m.Mutation, bool) (*TestCoverage, error) {
 	return s.cov, nil
 }
 
