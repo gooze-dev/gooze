@@ -67,8 +67,8 @@ func (e *FailingTestsError) Error() string {
 	return fmt.Sprintf("tests of %s fail without any mutation", e.Package)
 }
 
-// testChecks shares each package's baseline result and overlay test lock
-// between workers.
+// testChecks runs each package's tests once without any mutation, before
+// the first of its mutants is tested, and shares the outcome between workers.
 type testChecks struct {
 	mu     sync.Mutex
 	pkgs   map[string]*testCheck
@@ -86,8 +86,6 @@ type testChecks struct {
 	// trustUncovered reports a mutant no mapped test runs as not covered; a
 	// deep-copy workspace's tests may run it in a binary they build.
 	trustUncovered bool
-	// overlay serializes overlay tests within each package's directory.
-	overlay bool
 }
 
 type packageCoverage struct {
@@ -101,15 +99,12 @@ type testCheck struct {
 	// baseline is how long the package's tests took without a mutation, the
 	// slowest of the baseline runs.
 	baseline time.Duration
-	overlay  sync.Mutex
 }
 
 func newTestChecks(policy baselinePolicy, selection TestSelection, workspace WorkspaceMode) *testChecks {
-	overlay := workspace != WorkspaceDeepCopy
-
 	return &testChecks{
 		pkgs: map[string]*testCheck{}, policy: policy, coverage: map[string]*packageCoverage{},
-		covering: selection == TestSelectionCovering, trustUncovered: overlay, overlay: overlay,
+		covering: selection == TestSelectionCovering, trustUncovered: workspace != WorkspaceDeepCopy,
 	}
 }
 
@@ -164,19 +159,6 @@ func (c *testChecks) entry(dir string) *testCheck {
 	}
 
 	return entry
-}
-
-// lockOverlay serializes overlay tests within mutation's package directory and
-// returns its unlock function.
-func (c *testChecks) lockOverlay(mutation m.Mutation) func() {
-	if c.overlay && mutation.Source.Origin != nil && mutation.Source.Test != nil {
-		check := c.entry(packageDir(mutation))
-		check.overlay.Lock()
-
-		return check.overlay.Unlock
-	}
-
-	return func() {}
 }
 
 // mutantTimeout returns the timeout of a mutant of the package in dir:

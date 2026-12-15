@@ -1735,10 +1735,20 @@ func (w *workflow) consumeMutations(
 		defer ws.Close(ctx)
 
 		for mutation := range queue {
+			if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
+				continue
+			}
+
+			outcome := w.runMutation(ctx, ws, checks, mutation, threadID, limits)
+			// Recorded before the next mutation, so a stop starts no other test.
+			if outcome.result != nil {
+				watch.record(outcome.mutation, outcome.result)
+			}
+
 			// The collector drains results until they are closed, so this
 			// send never blocks for good, and an outcome finished before an
 			// interruption is not lost.
-			results <- w.runMutation(ctx, ws, checks, mutation, threadID, limits, watch)
+			results <- outcome
 		}
 
 		return ctx.Err()
@@ -1755,15 +1765,7 @@ func (w *workflow) runMutation(
 	mutation m.Mutation,
 	threadID int,
 	limits mutantLimits,
-	watch *failFastWatch,
 ) mutationOutcome {
-	// Overlay tests share their package's working directory.
-	defer checks.lockOverlay(mutation)()
-
-	if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
-		return mutationOutcome{dropped: true}
-	}
-
 	if err := w.checkTests(ctx, checks, ws, mutation, limits.timeout); err != nil {
 		mutation.MutatedCode = nil
 
@@ -1775,10 +1777,8 @@ func (w *workflow) runMutation(
 	ctx, covered := checks.selectTests(ctx, ws, mutation)
 	if !covered {
 		mutation.MutatedCode = nil
-		result := resultForStatus(mutation, rpt.NotCovered)
-		watch.record(mutation, result)
 
-		return mutationOutcome{mutation: mutation, result: result}
+		return mutationOutcome{mutation: mutation, result: resultForStatus(mutation, rpt.NotCovered)}
 	}
 
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
@@ -1791,11 +1791,6 @@ func (w *workflow) runMutation(
 
 	if ctx.Err() != nil {
 		return mutationOutcome{mutation: mutation, dropped: true}
-	}
-
-	// Record fail-fast before another worker can start this package's tests.
-	if result != nil {
-		watch.record(mutation, result)
 	}
 
 	return mutationOutcome{mutation: mutation, result: result, err: err, ran: true, elapsed: elapsed, retried: retried}
