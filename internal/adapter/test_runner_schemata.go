@@ -82,14 +82,8 @@ func (p *compiledPackage) Run(ctx context.Context, mutantID string, selectedTest
 	}
 
 	args = append(args, p.adapter.mergeSkipFlags(p.workDir, filepath.Join(p.pkgDir, "_.go"), "-test.skip", binaryTestFlags(p.adapter.flags))...)
-	cmd := newCommand(ctx, p.pkgDir, p.binPath, args...)
 
-	testTmp := testTempDir()
-	defer os.RemoveAll(testTmp) //nolint:errcheck // best effort cleanup.
-
-	cmd.Env = append(os.Environ(), "TMPDIR="+testTmp, domain.SchemataEnvVar+"="+mutantID)
-
-	return p.adapter.runCommand(cmd, []string{testTmp})
+	return p.adapter.runTestBinary(ctx, p.pkgDir, p.binPath, args, []string{domain.SchemataEnvVar + "=" + mutantID})
 }
 
 // Close removes the temporary directory holding the compiled binary and overlay.

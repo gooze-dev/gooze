@@ -141,6 +141,19 @@ func (a *LocalTestRunnerAdapter) runGoCmd(cmd *exec.Cmd) (string, error) {
 	return a.runCommand(cmd, []string{buildTmp, testTmp})
 }
 
+// runTestBinary executes a precompiled test binary in pkgDir with an isolated
+// TMPDIR and optional extra environment variables.
+func (a *LocalTestRunnerAdapter) runTestBinary(ctx context.Context, pkgDir, binPath string, args, extraEnv []string) (string, error) {
+	cmd := newCommand(ctx, pkgDir, binPath, args...)
+
+	testTmp := testTempDir()
+	defer os.RemoveAll(testTmp) //nolint:errcheck // best effort cleanup.
+
+	cmd.Env = append(append(os.Environ(), "TMPDIR="+testTmp), extraEnv...)
+
+	return a.runCommand(cmd, []string{testTmp})
+}
+
 // runCommand starts cmd, watches memory and disk limits, reaps orphans and
 // returns combined output and any limit or exit error.
 func (a *LocalTestRunnerAdapter) runCommand(cmd *exec.Cmd, diskDirs []string) (string, error) {
