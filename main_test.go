@@ -141,7 +141,6 @@ var unpairedTests = []string{
 	"internal/adapter/source_fs_test_hash_test.go",
 	"internal/adapter/test_runner_vet_test.go",
 	"internal/controller/tui_integration_test.go",
-	"internal/controller/ui_options_test.go",
 	"internal/domain/coverage_fuzz_test.go",
 	"internal/domain/diff_scope_pairing_test.go",
 	"internal/domain/export_spill_test.go",
