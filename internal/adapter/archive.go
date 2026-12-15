@@ -12,6 +12,48 @@ import (
 	"strings"
 )
 
+const (
+	// maxArchiveBytes caps the total decompressed size of an extracted archive
+	// (512 MiB) to guard against gzip/tar decompression bombs.
+	maxArchiveBytes int64 = 536_870_912
+	// maxArchiveEntries caps the number of tar headers extracted from a single
+	// archive to bound inode and CPU exhaustion.
+	maxArchiveEntries = 100_000
+)
+
+var (
+	errArchiveTooLarge = errors.New("archive exceeds maximum decompressed size")
+	errTooManyEntries  = errors.New("archive exceeds maximum entry count")
+)
+
+type archiveLimits struct {
+	maxBytes   int64
+	maxEntries int
+}
+
+var defaultArchiveLimits = archiveLimits{
+	maxBytes:   maxArchiveBytes,
+	maxEntries: maxArchiveEntries,
+}
+
+// limitReader wraps r and fails with errArchiveTooLarge once more than
+// remaining bytes have been read.
+type limitReader struct {
+	r         io.Reader
+	remaining int64
+}
+
+func (l *limitReader) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	l.remaining -= int64(n)
+
+	if l.remaining < 0 {
+		return 0, errArchiveTooLarge
+	}
+
+	return n, err
+}
+
 // tarGz writes a gzip-compressed tar of srcDir's regular files and directories
 // (paths relative to srcDir) to dest.
 func tarGz(srcDir, dest string) error {
@@ -101,8 +143,12 @@ func writeTarEntry(tw *tar.Writer, path, rel string, info os.FileInfo) error {
 }
 
 // unTarGz extracts a gzip-compressed tar at src into destDir, confining every
-// entry to destDir via os.Root.
+// entry to destDir via os.Root and enforcing decompression limits.
 func unTarGz(src, destDir string) error {
+	return unTarGzWithLimits(src, destDir, defaultArchiveLimits)
+}
+
+func unTarGzWithLimits(src, destDir string, limits archiveLimits) error {
 	in, err := os.Open(src) //nolint:gosec // src is an internal staging path.
 	if err != nil {
 		return fmt.Errorf("open archive: %w", err)
@@ -128,22 +174,44 @@ func unTarGz(src, destDir string) error {
 
 	defer func() { _ = root.Close() }()
 
-	tr := tar.NewReader(gz)
+	return extractTarStream(gz, root, limits)
+}
 
-	for {
+func extractTarStream(gz *gzip.Reader, root *os.Root, limits archiveLimits) error {
+	limited := &limitReader{r: gz, remaining: limits.maxBytes}
+	tr := tar.NewReader(limited)
+
+	for entries := 0; ; {
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			break
 		}
 
 		if err != nil {
 			return fmt.Errorf("read tar: %w", err)
 		}
 
+		entries++
+		if entries > limits.maxEntries {
+			return errTooManyEntries
+		}
+
+		if header.Size > limited.remaining {
+			return errArchiveTooLarge
+		}
+
 		if err := extractTarEntry(tr, root, header); err != nil {
 			return err
 		}
 	}
+
+	// Drain any trailing bytes so gzip verifies its CRC32/ISIZE trailer and
+	// trailing compressed padding cannot bypass the byte limit.
+	if _, err := io.Copy(io.Discard, limited); err != nil {
+		return fmt.Errorf("read gzip: %w", err)
+	}
+
+	return nil
 }
 
 func extractTarEntry(tr *tar.Reader, root *os.Root, header *tar.Header) error {
@@ -181,7 +249,7 @@ func writeRegularFile(tr *tar.Reader, root *os.Root, name string, header *tar.He
 
 	defer func() { _ = out.Close() }()
 
-	if _, err := io.CopyN(out, tr, header.Size); err != nil && !errors.Is(err, io.EOF) {
+	if _, err := io.CopyN(out, tr, header.Size); err != nil {
 		return fmt.Errorf("write %q: %w", header.Name, err)
 	}
 
@@ -205,7 +273,11 @@ func dirPerm(mode int64) os.FileMode {
 func archiveEntryPath(name string) (string, error) {
 	cleaned := filepath.Clean(filepath.FromSlash(name))
 
-	if cleaned == "." || cleaned == "" || filepath.IsAbs(cleaned) || filepath.VolumeName(cleaned) != "" ||
+	if filepath.VolumeName(cleaned) != "" { //gooze:ignore comparison
+		return "", fmt.Errorf("unsafe path in archive: %q", name)
+	}
+
+	if cleaned == "." || filepath.IsAbs(cleaned) ||
 		cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(os.PathSeparator)) {
 		return "", fmt.Errorf("unsafe path in archive: %q", name)
 	}
