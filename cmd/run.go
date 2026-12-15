@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"runtime"
@@ -118,7 +117,7 @@ func runTestArgs(estimateArgs domain.EstimateArgs, shardIndex, totalShards int, 
 	return domain.TestArgs{
 		EstimateArgs:       estimateArgs,
 		Reports:            estimateArgs.Reports,
-		Threads:            cmp.Or(configInt(config.KeyRunParallel), runtime.GOMAXPROCS(0)),
+		Threads:            parallelWorkers(viper.Get(config.KeyRunParallel)),
 		ShardIndex:         shardIndex,
 		TotalShardCount:    totalShards,
 		MutationTimeout:    time.Duration(configInt(config.KeyRunMutationTimeout)) * time.Second,
@@ -136,6 +135,16 @@ func runTestArgs(estimateArgs domain.EstimateArgs, shardIndex, totalShards int, 
 		TimeoutFactor:      configInt(config.KeyRunTimeoutFactor),
 		DiffCoverage:       viper.GetBool(config.KeyRunDiffCoverage),
 	}
+}
+
+// parallelWorkers resolves run.parallel: a whole number uses that many workers;
+// auto (or empty) uses Go's GOMAXPROCS.
+func parallelWorkers(value any) int {
+	if n, err := wholeNumber(value); err == nil {
+		return n
+	}
+
+	return runtime.GOMAXPROCS(0)
 }
 
 func init() {
