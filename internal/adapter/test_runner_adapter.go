@@ -124,8 +124,10 @@ func exactMatchPattern(names []string) string {
 // runGoTest runs go test with flags after gooze's own, under the adapter's
 // limits and environment.
 func (a *LocalTestRunnerAdapter) runGoTest(ctx context.Context, workDir, testFile, overlay string, flags []string) (string, error) {
-	cmd := newGoTestCommand(ctx, workDir, testFile, overlay, flags)
+	return a.runGoCmd(newGoTestCommand(ctx, workDir, testFile, overlay, flags))
+}
 
+func (a *LocalTestRunnerAdapter) runGoCmd(cmd *exec.Cmd) (string, error) {
 	// A killed go test can't remove its work directory, so it goes in one
 	// removed here, timed out or not. Removing "" does nothing.
 	buildTmp := buildTempDir()
