@@ -1748,6 +1748,7 @@ func (w *workflow) consumeMutations(
 
 		for mutation := range queue {
 			if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
+				dispatcher.markReady(packageDir(mutation))
 				continue
 			}
 

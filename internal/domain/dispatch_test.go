@@ -162,3 +162,37 @@ func TestWorkflow_ParallelPackagesCheckConcurrently(t *testing.T) {
 	assert.Equal(t, int32(3), orch.arrived.Load())
 	assert.Equal(t, uint64(6), reports.Len())
 }
+
+func TestConsumeMutations_SkippedScoutMarksReady(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	m1, m2 := dispatchMut("p", "a.go", "m1"), dispatchMut("p", "b.go", "m2")
+	watch := newFailFastWatch(FailFastFile, Thresholds{File: 90}, false, func(error) {})
+	q := make(chan m.Mutation, 1)
+	d := newPkgDispatcher(watch, []chan m.Mutation{q})
+	defer d.closeActive()
+
+	require.NoError(t, d.push(ctx, m1))
+	require.NoError(t, d.push(ctx, m2))
+	watch.skipped[m1.Source.Key()] = true
+
+	results := make(chan mutationOutcome, 2)
+	orch := &barrierOrchestrator{allIn: make(chan struct{})}
+	close(orch.allIn)
+	wf := &workflow{orchestrator: orch, progress: startReporter{}}
+	checks := newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceOverlay)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- wf.consumeMutations(ctx, q, 0, mutantLimits{timeout: 5 * time.Second}, WorkspaceOverlay, checks, nil, d, watch, results)()
+	}()
+
+	require.NoError(t, d.drain(ctx))
+	close(q)
+	require.NoError(t, <-done)
+
+	out := <-results
+	assert.Equal(t, "m2", out.mutation.ID)
+	assert.Empty(t, results)
+}
