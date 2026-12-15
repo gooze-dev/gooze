@@ -15,6 +15,27 @@ var maxSchemataFuncBytes = 256 << 10
 
 var schemataDiagRe = regexp.MustCompile(SchemataFilePrefix + `([^/\s\\:]+):(\d+):`)
 
+var schemataNewline = []byte{'\n'}
+
+type schemataWriter struct {
+	out      bytes.Buffer
+	line     int
+	lineFile string
+}
+
+func (w *schemataWriter) write(b []byte) {
+	w.out.Write(b)
+	w.line += bytes.Count(b, schemataNewline)
+}
+
+func (w *schemataWriter) writeLine(lineNum int) {
+	if len(w.lineFile) == 0 {
+		return
+	}
+
+	w.write([]byte("//line " + w.lineFile + ":" + strconv.Itoa(lineNum) + "\n"))
+}
+
 type mutantEdit struct {
 	id         string
 	start, end int
@@ -38,12 +59,10 @@ func buildFileSchemata(lineFile string, original []byte, edits []mutantEdit, exc
 	}
 
 	tokFile := fset.File(file.Pos())
-	out, cursor, line := bytes.Buffer{}, 0, 1
-	nl := []byte{'\n'}
-	write := func(b []byte) {
-		out.Write(b)
-		line += bytes.Count(b, nl)
-	}
+	w := schemataWriter{line: 1, lineFile: lineFile}
+	cursor := tokFile.Offset(file.Package)
+	w.write(original[:cursor])
+	w.writeLine(tokFile.Line(file.Package))
 
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
@@ -59,8 +78,8 @@ func buildFileSchemata(lineFile string, original []byte, edits []mutantEdit, exc
 			continue
 		}
 
-		write(original[cursor:innerStart])
-		ranges = append(ranges, appendFuncSwitch(write, &line, origBody, innerStart, matched, lineFile, tokFile.Line(fn.Body.Lbrace), tokFile.Line(fn.Body.Rbrace))...)
+		w.write(original[cursor:innerStart])
+		ranges = append(ranges, w.appendFuncSwitch(origBody, innerStart, tokFile.Line(fn.Body.Lbrace), tokFile.Line(fn.Body.Rbrace), matched)...)
 		cursor = innerEnd
 	}
 
@@ -68,45 +87,36 @@ func buildFileSchemata(lineFile string, original []byte, edits []mutantEdit, exc
 		return file.Name.Name, nil, nil, nil
 	}
 
-	write(original[cursor:])
+	w.write(original[cursor:])
 
-	return file.Name.Name, out.Bytes(), ranges, nil
+	return file.Name.Name, w.out.Bytes(), ranges, nil
 }
 
-func appendFuncSwitch(write func([]byte), line *int, origBody []byte, innerStart int, edits []mutantEdit, lineFile string, startOrigLine, endOrigLine int) []mutantLineRange {
+func (w *schemataWriter) appendFuncSwitch(origBody []byte, innerStart, startOrigLine, endOrigLine int, edits []mutantEdit) []mutantLineRange {
 	ranges := make([]mutantLineRange, 0, len(edits))
-	bodyDirective, endDirective := lineDirective(lineFile, startOrigLine), lineDirective(lineFile, endOrigLine)
 
-	write([]byte("\nswitch " + SchemataIdent + " {\n"))
+	w.write([]byte("\nswitch " + SchemataIdent + " {\n"))
 
 	for _, edit := range edits {
-		startLine := *line
+		startLine := w.line
 
-		write([]byte("case " + strconv.Quote(edit.id) + ":\n"))
-		write(bodyDirective)
-		write(origBody[:edit.start-innerStart])
-		write(edit.repl)
-		write(origBody[edit.end-innerStart:])
-		write([]byte{'\n'})
+		w.write([]byte("case " + strconv.Quote(edit.id) + ":\n"))
+		w.writeLine(startOrigLine)
+		w.write(origBody[:edit.start-innerStart])
+		w.write(edit.repl)
+		w.write(origBody[edit.end-innerStart:])
+		w.write(schemataNewline)
 
-		ranges = append(ranges, mutantLineRange{id: edit.id, start: startLine, end: *line - 1})
+		ranges = append(ranges, mutantLineRange{id: edit.id, start: startLine, end: w.line - 1})
 	}
 
-	write([]byte("default:\n"))
-	write(bodyDirective)
-	write(origBody)
-	write([]byte("\n}\n"))
-	write(endDirective)
+	w.write([]byte("default:\n"))
+	w.writeLine(startOrigLine)
+	w.write(origBody)
+	w.write([]byte("\n}\n"))
+	w.writeLine(endOrigLine)
 
 	return ranges
-}
-
-func lineDirective(file string, lineNum int) []byte {
-	if len(file) == 0 {
-		return nil
-	}
-
-	return []byte("//line " + file + ":" + strconv.Itoa(lineNum) + "\n")
 }
 
 func matchingEdits(edits []mutantEdit, excluded map[string]bool, start, end int) []mutantEdit {

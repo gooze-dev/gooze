@@ -22,7 +22,8 @@ import (
 )
 
 func TestBuildFileSchemata(t *testing.T) {
-	original := []byte("package sample\n" +
+	original := []byte("//go:build !ignore_me\n\npackage sample\n" +
+		"func Before() int { return 0 }\n" +
 		"func Add(a, b int) int {x := a + b\n\t// pad so edit offset exceeds innerStart\n\treturn x + b\n}\n" +
 		"func Pad() int { return 999 }\n" +
 		"func Single(x int) int { return x + 1}\n" +
@@ -62,24 +63,33 @@ func TestBuildFileSchemata(t *testing.T) {
 	_, parseErr := parser.ParseFile(token.NewFileSet(), "sample.go", code, 0)
 	require.NoError(t, parseErr)
 
-	// With lineFile set, //line directives preserve original file and line numbers across rewritten and subsequent functions.
+	// With lineFile set, //go:build stays at line 1 and //line directives preserve original file and line numbers
+	// for declarations before, inside (case and default), and after rewritten functions.
 	_, linedCode, _, err := buildFileSchemata("/repo/sample.go", original, edits, map[string]bool{"m-mul": true})
 	require.NoError(t, err)
-	assert.Contains(t, string(linedCode), "//line /repo/sample.go:2\n")
-	assert.Contains(t, string(linedCode), "//line /repo/sample.go:5\n")
+	assert.True(t, strings.HasPrefix(string(linedCode), "//go:build !ignore_me\n\n//line /repo/sample.go:3\npackage sample\n"))
 	fset := token.NewFileSet()
 	parsed, parseErr := parser.ParseFile(fset, "gooze_m_sample.go", linedCode, 0)
 	require.NoError(t, parseErr)
-	funcLines := map[string]int{}
+	funcPos := map[string]token.Position{}
 	for _, decl := range parsed.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok {
-			pos := fset.Position(fn.Pos())
-			funcLines[fn.Name.Name] = pos.Line
+			funcPos[fn.Name.Name] = fset.Position(fn.Pos())
+			if fn.Name.Name == "Add" {
+				sw := fn.Body.List[0].(*ast.SwitchStmt)
+				for _, clause := range sw.Body.List {
+					cc := clause.(*ast.CaseClause)
+					assert.Equal(t, "/repo/sample.go", fset.Position(cc.Body[0].Pos()).Filename)
+					assert.Equal(t, 5, fset.Position(cc.Body[0].Pos()).Line)
+					assert.Equal(t, 7, fset.Position(cc.Body[1].Pos()).Line)
+				}
+			}
 		}
 	}
-	assert.Equal(t, 6, funcLines["Pad"])
-	assert.Equal(t, 7, funcLines["Single"])
-	assert.Equal(t, 9, funcLines["WithLabel"])
+	for name, wantLine := range map[string]int{"Before": 4, "Add": 5, "Pad": 9, "Single": 10, "WithLabel": 12} {
+		assert.Equal(t, "/repo/sample.go", funcPos[name].Filename, name)
+		assert.Equal(t, wantLine, funcPos[name].Line, name)
+	}
 
 	// No eligible mutants -> nil code/ranges; invalid Go -> error.
 	pkgName, code, ranges, err = buildFileSchemata("", original, edits[:1], nil)
