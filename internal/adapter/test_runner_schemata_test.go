@@ -75,3 +75,32 @@ func TestSchemataHelpers(t *testing.T) {
 	_, err = writeSchemataOverlay(filepath.Join(t.TempDir(), "missing"), "/pkg", "calc", nil)
 	require.Error(t, err)
 }
+
+func TestLocalTestRunnerAdapter_SchemataLineDirectives(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		p := filepath.Join(root, name)
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+
+	write("go.mod", "module trace\n\ngo 1.26\n")
+	source := write("trace.go", "package trace\n\nimport \"runtime\"\n\nfunc First(x int) (int, string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn x + 1, file, line\n}\n\nfunc Second() (string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn file, line\n}\n")
+	write("trace_test.go", "package trace\nimport (\n\t\"path/filepath\"\n\t\"testing\"\n)\nfunc TestLines(t *testing.T) {\n\tval, f1, l1 := First(1)\n\tf2, l2 := Second()\n\tif filepath.Base(f1) != \"trace.go\" || l1 != 6 || filepath.Base(f2) != \"trace.go\" || l2 != 11 {\n\t\tt.Fatalf(\"got (%s:%d, %s:%d)\", f1, l1, f2, l2)\n\t}\n\tif val != 2 {\n\t\tt.Fatalf(\"mutated val=%d at %s:%d\", val, f1, l1)\n\t}\n}\n")
+
+	slashSrc := filepath.ToSlash(source)
+	rewritten := []byte("package trace\n\nimport \"runtime\"\n\nfunc First(x int) (int, string, int) {\nswitch __goozeActiveMutant {\ncase \"m1\":\n//line " + slashSrc + ":5\n\n\t_, file, line, _ := runtime.Caller(0)\n\treturn x - 1, file, line\n\ndefault:\n//line " + slashSrc + ":5\n\n\t_, file, line, _ := runtime.Caller(0)\n\treturn x + 1, file, line\n\n}\n//line " + slashSrc + ":8\n}\n\nfunc Second() (string, int) {\n\t_, file, line, _ := runtime.Caller(0)\n\treturn file, line\n}\n")
+
+	runner := NewLocalTestRunnerAdapter()
+	compiled, out, err := runner.CompilePackage(context.Background(), root, root, "trace", map[string][]byte{source: rewritten})
+	require.NoError(t, err, "compile output: %s", out)
+	defer func() { _ = compiled.Close() }()
+
+	out, err = compiled.Run(context.Background(), "", nil)
+	require.NoError(t, err, "default run: %s", out)
+
+	out, err = compiled.Run(context.Background(), "m1", nil)
+	require.Error(t, err)
+	assert.Contains(t, out, "mutated val=0 at "+slashSrc+":6")
+}
