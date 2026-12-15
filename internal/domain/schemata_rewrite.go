@@ -27,8 +27,9 @@ type mutantLineRange struct {
 }
 
 // buildFileSchemata rewrites original so eligible function-body mutants in edits
-// are selectable at runtime through SchemataIdent.
-func buildFileSchemata(original []byte, edits []mutantEdit, excluded map[string]bool) (pkgName string, code []byte, ranges []mutantLineRange, err error) {
+// are selectable at runtime through SchemataIdent. When lineFile is non-empty,
+// //line directives preserve original file and line numbers in stack traces.
+func buildFileSchemata(lineFile string, original []byte, edits []mutantEdit, excluded map[string]bool) (pkgName string, code []byte, ranges []mutantLineRange, err error) {
 	fset := token.NewFileSet()
 
 	file, err := parser.ParseFile(fset, "", original, 0)
@@ -59,7 +60,7 @@ func buildFileSchemata(original []byte, edits []mutantEdit, excluded map[string]
 		}
 
 		write(original[cursor:innerStart])
-		ranges = append(ranges, appendFuncSwitch(write, &line, origBody, innerStart, matched)...)
+		ranges = append(ranges, appendFuncSwitch(write, &line, origBody, innerStart, matched, lineFile, tokFile.Line(fn.Body.Lbrace), tokFile.Line(fn.Body.Rbrace))...)
 		cursor = innerEnd
 	}
 
@@ -72,8 +73,9 @@ func buildFileSchemata(original []byte, edits []mutantEdit, excluded map[string]
 	return file.Name.Name, out.Bytes(), ranges, nil
 }
 
-func appendFuncSwitch(write func([]byte), line *int, origBody []byte, innerStart int, edits []mutantEdit) []mutantLineRange {
+func appendFuncSwitch(write func([]byte), line *int, origBody []byte, innerStart int, edits []mutantEdit, lineFile string, startOrigLine, endOrigLine int) []mutantLineRange {
 	ranges := make([]mutantLineRange, 0, len(edits))
+	bodyDirective, endDirective := lineDirective(lineFile, startOrigLine), lineDirective(lineFile, endOrigLine)
 
 	write([]byte("\nswitch " + SchemataIdent + " {\n"))
 
@@ -81,6 +83,7 @@ func appendFuncSwitch(write func([]byte), line *int, origBody []byte, innerStart
 		startLine := *line
 
 		write([]byte("case " + strconv.Quote(edit.id) + ":\n"))
+		write(bodyDirective)
 		write(origBody[:edit.start-innerStart])
 		write(edit.repl)
 		write(origBody[edit.end-innerStart:])
@@ -90,10 +93,20 @@ func appendFuncSwitch(write func([]byte), line *int, origBody []byte, innerStart
 	}
 
 	write([]byte("default:\n"))
+	write(bodyDirective)
 	write(origBody)
 	write([]byte("\n}\n"))
+	write(endDirective)
 
 	return ranges
+}
+
+func lineDirective(file string, lineNum int) []byte {
+	if len(file) == 0 {
+		return nil
+	}
+
+	return []byte("//line " + file + ":" + strconv.Itoa(lineNum) + "\n")
 }
 
 func matchingEdits(edits []mutantEdit, excluded map[string]bool, start, end int) []mutantEdit {
