@@ -35,19 +35,48 @@ func (a *LocalTestRunnerAdapter) TestCoverage(ctx context.Context, workDir, test
 		return a.packageCoverage(ctx, workDir, testFile, filepath.Join(dir, "all.out"))
 	}
 
+	if binPath, _, err := a.compileTestBinary(ctx, workDir, testFile, dir, "-cover"); err == nil {
+		return a.binaryPerTestCoverage(ctx, workDir, testFile, dir, binPath)
+	}
+
+	return a.goTestPerTestCoverage(ctx, workDir, testFile, dir)
+}
+
+func (a *LocalTestRunnerAdapter) binaryPerTestCoverage(ctx context.Context, workDir, testFile, dir, binPath string) (*domain.TestCoverage, error) {
+	pkgDir := filepath.Dir(testFile)
+	baseFlags := a.mergeSkipFlags(workDir, testFile, "-test.skip", binaryTestFlags(a.flags))
+
+	out, err := a.runTestBinary(ctx, pkgDir, binPath, append(cloneFlags(baseFlags), "-test.list=."), nil)
+	if err != nil {
+		return nil, fmt.Errorf("list tests: %w: %s", err, out)
+	}
+
+	return collectPerTestCoverage(ctx, dir, out, func(test, profile string) (string, error) {
+		args := append(cloneFlags(baseFlags), "-test.run=^"+regexp.QuoteMeta(test)+"$", "-test.coverprofile="+profile)
+		return a.runTestBinary(ctx, pkgDir, binPath, args, nil)
+	})
+}
+
+func (a *LocalTestRunnerAdapter) goTestPerTestCoverage(ctx context.Context, workDir, testFile, dir string) (*domain.TestCoverage, error) {
 	out, err := a.runGoTest(ctx, workDir, testFile, "", a.skipFlags(workDir, testFile, append(cloneFlags(a.flags), "-list", ".")))
 	if err != nil {
 		return nil, fmt.Errorf("list tests: %w: %s", err, out)
 	}
 
+	return collectPerTestCoverage(ctx, dir, out, func(test, profile string) (string, error) {
+		flags := append(cloneFlags(a.flags), "-run", "^"+regexp.QuoteMeta(test)+"$", "-coverprofile="+profile)
+		return a.runGoTest(ctx, workDir, testFile, "", a.skipFlags(workDir, testFile, flags))
+	})
+}
+
+func collectPerTestCoverage(ctx context.Context, dir, listOut string, runTest func(test, profile string) (string, error)) (*domain.TestCoverage, error) {
 	coverage := domain.NewTestCoverage()
 
-	for i, test := range parseTestList(out) {
+	for i, test := range parseTestList(listOut) {
 		profile := filepath.Join(dir, strconv.Itoa(i)+".out")
-		flags := append(cloneFlags(a.flags), "-run", "^"+regexp.QuoteMeta(test)+"$", "-coverprofile="+profile)
 		// A test that fails alone depends on another one: the map can't be
 		// trusted, and the package runs every test.
-		if out, err := a.runGoTest(ctx, workDir, testFile, "", a.skipFlags(workDir, testFile, flags)); err != nil {
+		if out, err := runTest(test, profile); err != nil {
 			return nil, fmt.Errorf("%s alone: %w: %s", test, err, out)
 		}
 

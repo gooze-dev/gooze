@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -50,16 +49,8 @@ func (a *LocalTestRunnerAdapter) CompilePackage(ctx context.Context, workDir, pk
 		return nil, "", err
 	}
 
-	binPath := filepath.Join(tmpDir, schemataBinaryName(runtime.GOOS))
-	args := append(
-		append([]string{"test", "-c", "-vet=off", "-o", binPath, "-overlay", overlayPath}, a.flags...),
-		packageArg(workDir, filepath.Join(pkgDir, "_.go")),
-	)
-
-	output, compileErr := a.runGoCmd(newCommand(ctx, workDir, "go", args...))
-	_, statErr := os.Stat(binPath)
-
-	if err := errors.Join(compileErr, statErr); err != nil {
+	binPath, output, err := a.compileTestBinary(ctx, workDir, filepath.Join(pkgDir, "_.go"), tmpDir, "-overlay", overlayPath)
+	if err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return nil, output, err
 	}
@@ -82,14 +73,8 @@ func (p *compiledPackage) Run(ctx context.Context, mutantID string, selectedTest
 	}
 
 	args = append(args, p.adapter.mergeSkipFlags(p.workDir, filepath.Join(p.pkgDir, "_.go"), "-test.skip", binaryTestFlags(p.adapter.flags))...)
-	cmd := newCommand(ctx, p.pkgDir, p.binPath, args...)
 
-	testTmp := testTempDir()
-	defer os.RemoveAll(testTmp) //nolint:errcheck // best effort cleanup.
-
-	cmd.Env = append(os.Environ(), "TMPDIR="+testTmp, domain.SchemataEnvVar+"="+mutantID)
-
-	return p.adapter.runCommand(cmd, []string{testTmp})
+	return p.adapter.runTestBinary(ctx, p.pkgDir, p.binPath, args, []string{domain.SchemataEnvVar + "=" + mutantID})
 }
 
 // Close removes the temporary directory holding the compiled binary and overlay.
