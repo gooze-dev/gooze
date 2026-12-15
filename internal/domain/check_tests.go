@@ -206,14 +206,24 @@ func derivedTimeout(baseline time.Duration, factor int, limit time.Duration) tim
 	return min(max(baseline*time.Duration(factor), minDerivedTimeout), limit)
 }
 
+type testCheckerFunc func(context.Context, m.Mutation) error
+
+func (f testCheckerFunc) CheckTests(ctx context.Context, mutation m.Mutation) error {
+	return f(ctx, mutation)
+}
+
 // checkTests checks that the tests of mutation's package pass without any
 // mutation, under the same timeout as a mutant. A check cut short by the run
 // ending passes, so the mutant reports the cancellation as before.
-func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws Workspace, mutation m.Mutation, timeout time.Duration) error {
-	checker, ok := ws.(TestChecker)
+func (w *workflow) checkTests(ctx context.Context, checks *testChecks, ws *schemataWorkspace, mutation m.Mutation, timeout time.Duration) error {
+	base, ok := ws.Workspace.(TestChecker)
 	if !ok || mutation.Source.Test == nil || mutation.Source.Origin == nil {
 		return nil
 	}
+
+	checker := testCheckerFunc(func(ctx context.Context, mut m.Mutation) error {
+		return ws.schemata.checkTests(ctx, mut, base)
+	})
 
 	dir := packageDir(mutation)
 
