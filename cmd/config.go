@@ -142,7 +142,8 @@ func validateValue(field config.Field, key string) error {
 	case config.KindBool:
 		return checkBool(value)
 	case config.KindEnum:
-		return checkEnum(field, value)
+		// Equivalent: log.level is the first IntEnum key alphabetically, so <= is ==.
+		return checkEnum(field, value, key == config.KeyLogLevel) //gooze:ignore comparison
 	case config.KindString:
 		return checkSingle(value)
 	case config.KindStringList:
@@ -206,9 +207,9 @@ func configInt(key string) int {
 }
 
 // checkEnum accepts one of field.Enum as written, or, for an IntEnum field
-// such as log.level, a listed name in any case, an integer, or nothing (the
-// default), the way parseSlogLevel reads it.
-func checkEnum(field config.Field, value any) error {
+// such as log.level or run.parallel, a listed name in any case, an integer
+// within the field's bounds, or (when allowEmpty is true) nothing.
+func checkEnum(field config.Field, value any, allowEmpty bool) error {
 	names := strings.Join(field.Enum, ", ")
 
 	if !field.IntEnum {
@@ -221,7 +222,11 @@ func checkEnum(field config.Field, value any) error {
 
 	if isScalar(value) {
 		s := strings.ToLower(strings.TrimSpace(cast.ToString(value)))
-		if _, err := strconv.Atoi(s); s == "" || err == nil || slices.Contains(field.Enum, s) {
+		if n, err := strconv.Atoi(s); err == nil {
+			return field.CheckInt(n)
+		}
+
+		if (allowEmpty && s == "") || slices.Contains(field.Enum, s) {
 			return nil
 		}
 	}
