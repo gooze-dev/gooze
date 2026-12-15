@@ -162,19 +162,17 @@ func (c *schemataCache) entry(mutation m.Mutation) *pkgSchemata {
 
 // prepare lazily compiles the schemata test binary for mutation's package.
 func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation, timeout time.Duration) {
-	if timeout > 0 {
-		var cancel context.CancelFunc
-
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-
-	c.prepareCtx(ctx, mutation)
-}
-
-func (c *schemataCache) prepareCtx(ctx context.Context, mutation m.Mutation) {
 	if entry := c.entry(mutation); entry != nil {
-		entry.once.Do(func() { c.buildPackage(ctx, mutation, entry) })
+		entry.once.Do(func() {
+			buildCtx, cancel := ctx, func() {}
+			if timeout > 0 {
+				buildCtx, cancel = context.WithTimeout(ctx, timeout)
+			}
+
+			defer cancel()
+
+			c.buildPackage(buildCtx, mutation, entry)
+		})
 	}
 }
 
@@ -331,24 +329,8 @@ type schemataWorkspace struct {
 	schemata *schemataCache
 }
 
-type schemataCheckingWorkspace struct {
-	schemataWorkspace
-	checker TestChecker
-}
-
-// wrap returns a Workspace backed by c's compiled schemata binaries, preserving
-// TestChecker support only when ws itself implements TestChecker.
-func (c *schemataCache) wrap(ws Workspace) Workspace {
-	if c == nil {
-		return ws
-	}
-
-	wrapped := schemataWorkspace{Workspace: ws, schemata: c}
-	if checker, ok := ws.(TestChecker); ok {
-		return &schemataCheckingWorkspace{schemataWorkspace: wrapped, checker: checker}
-	}
-
-	return &wrapped
+func (c *schemataCache) wrap(ws Workspace) *schemataWorkspace {
+	return &schemataWorkspace{Workspace: ws, schemata: c}
 }
 
 func (w *schemataWorkspace) Run(ctx context.Context, mutation m.Mutation) (m.Result, error) {
@@ -359,26 +341,16 @@ func (w *schemataWorkspace) Run(ctx context.Context, mutation m.Mutation) (m.Res
 	return w.Workspace.Run(ctx, mutation)
 }
 
-func (w *schemataWorkspace) TestCoverage(ctx context.Context, mutation m.Mutation, perTest bool) (*TestCoverage, error) {
-	reader, ok := w.Workspace.(TestCoverageReader)
-	if !ok {
-		return nil, nil //nolint:nilnil // nil: the underlying workspace can't map coverage.
-	}
+// checkTests compiles the package's schemata binary once and runs the baseline
+// against it with GOOZE_ACTIVE_MUTANT="", falling back when schemata is unavailable.
+func (c *schemataCache) checkTests(ctx context.Context, mutation m.Mutation, fallback TestChecker) error {
+	if entry := c.entry(mutation); entry != nil {
+		entry.once.Do(func() { c.buildPackage(ctx, mutation, entry) })
 
-	return reader.TestCoverage(ctx, mutation, perTest)
-}
+		if err := ctx.Err(); err != nil {
+			return failingTestsError(ctx, mutation, "", err)
+		}
 
-// CheckTests compiles the package's schemata binary once and runs the baseline
-// against it with GOOZE_ACTIVE_MUTANT="", falling back to the underlying
-// TestChecker when schemata is unavailable.
-func (w *schemataCheckingWorkspace) CheckTests(ctx context.Context, mutation m.Mutation) error {
-	w.schemata.prepareCtx(ctx, mutation)
-
-	if err := ctx.Err(); err != nil {
-		return failingTestsError(ctx, mutation, "", err)
-	}
-
-	if entry := w.schemata.entry(mutation); entry != nil {
 		switch entry.state {
 		case schemataReady:
 			output, err := entry.compiled.Run(ctx, "", nil)
@@ -387,5 +359,5 @@ func (w *schemataCheckingWorkspace) CheckTests(ctx context.Context, mutation m.M
 		}
 	}
 
-	return w.checker.CheckTests(ctx, mutation)
+	return fallback.CheckTests(ctx, mutation)
 }
