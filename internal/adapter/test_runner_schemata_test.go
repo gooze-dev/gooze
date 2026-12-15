@@ -64,7 +64,7 @@ func TestLocalTestRunnerAdapter_SchemataCompileAndRun(t *testing.T) {
 }
 
 func TestSchemataHelpers(t *testing.T) {
-	assert.Equal(t, []string{"-test.short", "-test.skip=TestSlow", "-test.parallel=2"}, binaryTestFlags([]string{"-tags=integration", "-race", "-short", "-skip=TestSlow", "-test.parallel=2"}))
+	assert.Equal(t, []string{"-test.short", "-test.skip=TestSlow", "-test.cpuprofile=cpu.out", "-test.parallel=2"}, binaryTestFlags([]string{"-tags=integration", "-race", "-short", "-skip=TestSlow", "-cpuprofile=cpu.out", "-test.parallel=2"}))
 	assert.Equal(t, "pkg.test.exe", schemataBinaryName("windows"))
 	assert.Equal(t, "pkg.test", schemataBinaryName("linux"))
 	assert.Equal(t, "pkg.test", schemataBinaryName("zos"))

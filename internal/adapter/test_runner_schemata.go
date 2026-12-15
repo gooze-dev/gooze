@@ -18,9 +18,11 @@ var _ domain.SchemataTestRunner = (*LocalTestRunnerAdapter)(nil)
 
 // schemataTestFlags are standard go test binary flags forwarded as -test.<name>.
 var schemataTestFlags = []string{
-	"bench", "benchmem", "benchtime", "cpu", "failfast", "fullpath",
-	"fuzz", "fuzzminimizetime", "fuzztime", "list", "paniconexit0", "parallel",
-	"run", "short", "shuffle", "skip", "timeout", "v",
+	"artifacts", "bench", "benchmem", "benchtime", "blockprofile", "blockprofilerate",
+	"cpu", "cpuprofile", "failfast", "fullpath", "fuzz", "fuzzminimizetime", "fuzztime",
+	"list", "memprofile", "memprofilerate", "mutexprofile", "mutexprofilefraction",
+	"outputdir", "paniconexit0", "parallel", "run", "short", "shuffle", "skip",
+	"timeout", "trace", "v",
 }
 
 const schemataFilePerm = 0o600
