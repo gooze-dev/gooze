@@ -3,16 +3,14 @@ package domain
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -22,11 +20,11 @@ import (
 	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
 
-// SchemataEnvVar activates one mutant in a compiled schemata test binary.
-const SchemataEnvVar = "GOOZE_ACTIVE_MUTANT"
-
+// SchemataEnvVar activates one mutant in a compiled schemata test binary, and
+// SchemataIdent is the package-level variable generated to read it.
 const (
-	schemataIdent = "__goozeActiveMutant"
+	SchemataEnvVar = "GOOZE_ACTIVE_MUTANT"
+	SchemataIdent  = "__goozeActiveMutant"
 )
 
 // shortcut: functions whose expanded schemata exceeds 256 KiB fall back to per-mutant overlay; batch per-function if large functions dominate.
@@ -34,10 +32,10 @@ var maxSchemataFuncBytes = 256 << 10
 
 var schemataDiagRe = regexp.MustCompile(`([^/\s\\:]+):(\d+):`)
 
-// SchemataTestRunner compiles a package's test binary once with an overlay and
-// runs it per mutant with SchemataEnvVar set.
+// SchemataTestRunner compiles a package's test binary once with rewritten
+// overlay sources and runs it per mutant with SchemataEnvVar set.
 type SchemataTestRunner interface {
-	CompileTestBinary(ctx context.Context, workDir, testFile, overlay, outPath string) (output string, err error)
+	CompileTestBinary(ctx context.Context, workDir, pkgDir, pkgName string, files map[string][]byte) (binPath, output string, err error)
 	RunTestBinary(ctx context.Context, workDir, pkgDir, binaryPath, mutantID string, selectedTests []string) (output string, err error)
 }
 
@@ -53,7 +51,7 @@ type mutantLineRange struct {
 }
 
 // buildFileSchemata rewrites original so eligible function-body mutants in edits
-// are selectable at runtime through schemataIdent.
+// are selectable at runtime through SchemataIdent.
 func buildFileSchemata(original []byte, edits []mutantEdit, excluded map[string]bool) (pkgName string, code []byte, ranges []mutantLineRange, err error) {
 	fset := token.NewFileSet()
 
@@ -63,7 +61,12 @@ func buildFileSchemata(original []byte, edits []mutantEdit, excluded map[string]
 	}
 
 	tokFile := fset.File(file.Pos())
-	out, cursor := bytes.Buffer{}, 0
+	out, cursor, line := bytes.Buffer{}, 0, 1
+	nl := []byte{'\n'}
+	write := func(b []byte) {
+		out.Write(b)
+		line += bytes.Count(b, nl)
+	}
 
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
@@ -79,8 +82,8 @@ func buildFileSchemata(original []byte, edits []mutantEdit, excluded map[string]
 			continue
 		}
 
-		out.Write(original[cursor:innerStart])
-		ranges = append(ranges, appendFuncSwitch(&out, origBody, innerStart, matched)...)
+		write(original[cursor:innerStart])
+		ranges = append(ranges, appendFuncSwitch(write, &line, origBody, innerStart, matched)...)
 		cursor = innerEnd
 	}
 
@@ -88,31 +91,31 @@ func buildFileSchemata(original []byte, edits []mutantEdit, excluded map[string]
 		return file.Name.Name, nil, nil, nil
 	}
 
-	out.Write(original[cursor:])
+	write(original[cursor:])
 
 	return file.Name.Name, out.Bytes(), ranges, nil
 }
 
-func appendFuncSwitch(out *bytes.Buffer, origBody []byte, innerStart int, edits []mutantEdit) []mutantLineRange {
-	nl := []byte{'\n'}
+func appendFuncSwitch(write func([]byte), line *int, origBody []byte, innerStart int, edits []mutantEdit) []mutantLineRange {
 	ranges := make([]mutantLineRange, 0, len(edits))
 
-	out.WriteString("\nswitch " + schemataIdent + " {\n")
+	write([]byte("\nswitch " + SchemataIdent + " {\n"))
 
 	for _, edit := range edits {
-		startLine := 1 + bytes.Count(out.Bytes(), nl)
-		out.WriteString("case " + strconv.Quote(edit.id) + ":\n")
-		out.Write(origBody[:edit.start-innerStart])
-		out.Write(edit.repl)
-		out.Write(origBody[edit.end-innerStart:])
-		out.WriteByte('\n')
+		startLine := *line
 
-		ranges = append(ranges, mutantLineRange{id: edit.id, start: startLine, end: bytes.Count(out.Bytes(), nl)})
+		write([]byte("case " + strconv.Quote(edit.id) + ":\n"))
+		write(origBody[:edit.start-innerStart])
+		write(edit.repl)
+		write(origBody[edit.end-innerStart:])
+		write([]byte{'\n'})
+
+		ranges = append(ranges, mutantLineRange{id: edit.id, start: startLine, end: *line - 1})
 	}
 
-	out.WriteString("default:\n")
-	out.Write(origBody)
-	out.WriteString("\n}\n")
+	write([]byte("default:\n"))
+	write(origBody)
+	write([]byte("\n}\n"))
 
 	return ranges
 }
@@ -189,9 +192,18 @@ type schemataCache struct {
 	pkgs   map[string]*pkgSchemata
 }
 
+// schemataState tracks the lifecycle of one package's schemata test binary.
+type schemataState int
+
+const (
+	schemataPending schemataState = iota // indexed; byFile and originals hold pending inputs
+	schemataReady                        // compiled; workDir, binPath and included are set
+	schemataClosed                       // skipped, failed, or closed; mutants fall back to overlay
+)
+
 type pkgSchemata struct {
 	once      sync.Once
-	tmpDir    m.Path
+	state     schemataState
 	workDir   string
 	pkgDir    string
 	binPath   string
@@ -248,17 +260,13 @@ func indexMutation(ctx context.Context, fs SourceFSAdapter, pkgs map[string]*pkg
 	}
 }
 
-func (c *schemataCache) pkg(mutation m.Mutation) *pkgSchemata {
-	if c == nil || mutation.Source.Origin == nil || mutation.Source.Test == nil {
-		return nil
-	}
-
-	return c.pkgs[packageDir(mutation)]
-}
-
 // prepare lazily compiles the schemata test binary for mutation's package.
 func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation) {
-	if entry := c.pkg(mutation); entry != nil {
+	if c == nil || mutation.Source.Origin == nil || mutation.Source.Test == nil {
+		return
+	}
+
+	if entry := c.pkgs[packageDir(mutation)]; entry != nil {
 		entry.once.Do(func() { c.buildPackage(ctx, mutation, entry) })
 	}
 }
@@ -268,19 +276,22 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 
 	root, err := c.fs.FindProjectRoot(ctx, m.Path(sample.Source.Origin.FullPath))
 	if err != nil {
-		return
-	}
-
-	tmpDir, err := c.fs.CreateTempDir(ctx, "gooze-schemata-*")
-	if err != nil {
+		entry.state = schemataClosed
 		return
 	}
 
 	excluded := map[string]bool{}
 	for {
-		binPath, included, byBase, output, ok := c.compilePackage(ctx, root, sample.Source.Origin.FullPath, tmpDir, entry, excluded)
-		if ok {
-			entry.tmpDir, entry.workDir, entry.binPath, entry.included = tmpDir, string(root), binPath, included
+		files, pkgName, byBase, included := rewritePackageFiles(entry, excluded)
+		if len(included) < 2 {
+			break
+		}
+
+		binPath, output, compileErr := c.runner.CompileTestBinary(ctx, string(root), entry.pkgDir, pkgName, files)
+		if compileErr == nil {
+			entry.workDir, entry.binPath, entry.included = string(root), binPath, included
+			entry.state = schemataReady
+
 			slog.Info("Compiled package mutant schemata", "package", packageOf(sample.Source.Origin.ShortPath), "mutants", len(included))
 
 			return
@@ -298,53 +309,14 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 		}
 	}
 
-	_ = c.fs.RemoveAll(context.WithoutCancel(ctx), tmpDir)
+	entry.state = schemataClosed
 }
 
-func (c *schemataCache) compilePackage(ctx context.Context, root m.Path, samplePath string, tmpDir m.Path, entry *pkgSchemata, excluded map[string]bool) (string, map[string]bool, map[string][]mutantLineRange, string, bool) {
-	replace, pkgName, byBase, included := c.writeRewrittenFiles(ctx, tmpDir, entry, excluded)
-	if len(included) < 2 {
-		return "", nil, nil, "", false
-	}
-
-	// Leading underscores are ignored by the go build tool, so use a plain name.
-	const helperFile = "gooze_schemata_active.go"
-
-	helperSrc := fmt.Appendf(nil, "package %s\n\nimport __gooze_os \"os\"\n\nvar %s = __gooze_os.Getenv(%q)\n", pkgName, schemataIdent, SchemataEnvVar)
-	helperPath := c.fs.JoinPath(ctx, string(tmpDir), helperFile)
-	replace[filepath.Join(entry.pkgDir, helperFile)] = string(helperPath)
-
-	overlayBytes, _ := json.Marshal(overlay{Replace: replace})
-	overlayPath := c.fs.JoinPath(ctx, string(tmpDir), "overlay.json")
-
-	if writeFile(ctx, c.fs, helperPath, helperSrc) != nil || writeFile(ctx, c.fs, overlayPath, overlayBytes) != nil {
-		return "", nil, nil, "", false
-	}
-
-	binPath := string(c.fs.JoinPath(ctx, string(tmpDir), schemataBinaryName(runtime.GOOS)))
-	output, compileErr := c.runner.CompileTestBinary(ctx, string(root), samplePath, string(overlayPath), binPath)
-	_, statErr := c.fs.FileInfo(ctx, m.Path(binPath))
-
-	if compileErr != nil || statErr != nil {
-		return "", nil, byBase, output, false
-	}
-
-	return binPath, included, byBase, output, true
-}
-
-func schemataBinaryName(goos string) string {
-	if goos == "windows" {
-		return "pkg.test.exe"
-	}
-
-	return "pkg.test"
-}
-
-func (c *schemataCache) writeRewrittenFiles(ctx context.Context, tmpDir m.Path, entry *pkgSchemata, excluded map[string]bool) (map[string]string, string, map[string][]mutantLineRange, map[string]bool) {
-	replace, byBase, included := map[string]string{}, map[string][]mutantLineRange{}, map[string]bool{}
+func rewritePackageFiles(entry *pkgSchemata, excluded map[string]bool) (map[string][]byte, string, map[string][]mutantLineRange, map[string]bool) {
+	files, byBase, included := map[string][]byte{}, map[string][]mutantLineRange{}, map[string]bool{}
 	pkgName := ""
 
-	for i, filePath := range slices.Sorted(maps.Keys(entry.byFile)) {
+	for _, filePath := range slices.Sorted(maps.Keys(entry.byFile)) {
 		name, code, ranges, err := buildFileSchemata(entry.originals[filePath], entry.byFile[filePath], excluded)
 		if err != nil || len(ranges) == 0 {
 			continue
@@ -355,28 +327,36 @@ func (c *schemataCache) writeRewrittenFiles(ctx context.Context, tmpDir m.Path, 
 		}
 
 		pkgName = name
-		outFile := c.fs.JoinPath(ctx, string(tmpDir), fmt.Sprintf("m%d_%s", i, filepath.Base(filePath)))
-
-		if err := writeFile(ctx, c.fs, outFile, code); err != nil {
-			return nil, "", nil, nil
-		}
-
-		replace[filePath] = string(outFile)
-		byBase[filepath.Base(string(outFile))] = ranges
+		files[filePath] = code
+		byBase[filepath.Base(filePath)] = ranges
 
 		for _, r := range ranges {
 			included[r.id] = true
 		}
 	}
 
-	return replace, pkgName, byBase, included
+	return files, pkgName, byBase, included
 }
 
 // run executes mutation through its package's compiled schemata binary when
 // available; handled is false when the caller should fall back to ws.Run.
 func (c *schemataCache) run(ctx context.Context, mutation m.Mutation) (m.Result, bool) {
-	entry := c.pkg(mutation)
-	if entry == nil || entry.binPath == "" || !entry.included[mutation.ID] {
+	if c == nil || mutation.Source.Origin == nil || mutation.Source.Test == nil {
+		return nil, false
+	}
+
+	entry := c.pkgs[packageDir(mutation)]
+	if entry == nil {
+		return nil, false
+	}
+
+	switch entry.state {
+	case schemataReady:
+	default:
+		return nil, false
+	}
+
+	if !entry.included[mutation.ID] {
 		return nil, false
 	}
 
@@ -391,18 +371,20 @@ func (c *schemataCache) run(ctx context.Context, mutation m.Mutation) (m.Result,
 }
 
 // Close removes every compiled schemata binary and temp directory.
-func (c *schemataCache) Close(ctx context.Context) {
+func (c *schemataCache) Close() {
 	if c == nil {
 		return
 	}
 
-	cleanupCtx := context.WithoutCancel(ctx)
-
 	for _, entry := range c.pkgs {
-		if entry.tmpDir != "" {
-			_ = c.fs.RemoveAll(cleanupCtx, entry.tmpDir)
-			entry.tmpDir, entry.binPath = "", ""
+		switch entry.state {
+		case schemataReady:
+			_ = os.RemoveAll(filepath.Dir(entry.binPath))
+		default:
 		}
+
+		entry.byFile, entry.originals = nil, nil
+		entry.state = schemataClosed
 	}
 }
 

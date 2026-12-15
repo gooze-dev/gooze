@@ -2,8 +2,12 @@ package adapter
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -19,23 +23,73 @@ var schemataTestFlags = []string{
 	"run", "short", "shuffle", "skip", "timeout", "v",
 }
 
-// CompileTestBinary builds a package's test binary once using `go test -c` and
-// the given overlay, writing the executable to outPath.
-func (a *LocalTestRunnerAdapter) CompileTestBinary(ctx context.Context, workDir, testFile, overlay, outPath string) (string, error) {
-	args := []string{"test", "-c", "-vet=off", "-o", outPath}
-	if overlay != "" { //gooze:ignore comparison
-		args = append(args, "-overlay", overlay)
+// CompileTestBinary writes files and the schemata env helper into a temporary
+// overlay and builds pkgDir's test binary once using `go test -c`. On success
+// the caller owns removing filepath.Dir(binPath).
+func (a *LocalTestRunnerAdapter) CompileTestBinary(ctx context.Context, workDir, pkgDir, pkgName string, files map[string][]byte) (string, string, error) {
+	tmpDir, err := os.MkdirTemp("", "gooze-schemata-*")
+	if err != nil {
+		return "", "", err
 	}
 
-	args = append(append(args, a.flags...), packageArg(workDir, testFile))
-	cmd := newCommand(ctx, workDir, "go", args...)
+	overlayPath, err := writeSchemataOverlay(tmpDir, pkgDir, pkgName, files)
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return "", "", err
+	}
 
-	buildTmp := buildTempDir()
-	defer os.RemoveAll(buildTmp) //nolint:errcheck // best effort cleanup.
+	binPath := filepath.Join(tmpDir, schemataBinaryName(runtime.GOOS))
+	args := append(
+		append([]string{"test", "-c", "-vet=off", "-o", binPath, "-overlay", overlayPath}, a.flags...),
+		packageArg(workDir, filepath.Join(pkgDir, "_.go")),
+	)
 
-	cmd.Env = append(append(os.Environ(), "GOTMPDIR="+buildTmp), a.env...)
+	output, compileErr := a.runGoCmd(newCommand(ctx, workDir, "go", args...))
+	_, statErr := os.Stat(binPath)
 
-	return a.runCommand(cmd, []string{buildTmp})
+	if err := errors.Join(compileErr, statErr); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return "", output, err
+	}
+
+	return binPath, output, nil
+}
+
+func writeSchemataOverlay(tmpDir, pkgDir, pkgName string, files map[string][]byte) (string, error) {
+	replace := make(map[string]string, len(files)+1)
+
+	for origPath, code := range files {
+		dst := filepath.Join(tmpDir, filepath.Base(origPath))
+		if err := os.WriteFile(dst, code, 0o600); err != nil {
+			return "", err
+		}
+
+		replace[origPath] = dst
+	}
+
+	// Leading underscores are ignored by the go build tool, so use a plain name.
+	const helperFile = "gooze_schemata_active.go"
+
+	helperPath := filepath.Join(tmpDir, helperFile)
+	helperSrc := fmt.Appendf(nil, "package %s\n\nimport __gooze_os \"os\"\n\nvar %s = __gooze_os.Getenv(%q)\n", pkgName, domain.SchemataIdent, domain.SchemataEnvVar)
+	replace[filepath.Join(pkgDir, helperFile)] = helperPath
+
+	overlayBytes, _ := json.Marshal(struct{ Replace map[string]string }{Replace: replace})
+	overlayPath := filepath.Join(tmpDir, "overlay.json")
+
+	if err := errors.Join(os.WriteFile(helperPath, helperSrc, 0o600), os.WriteFile(overlayPath, overlayBytes, 0o600)); err != nil {
+		return "", err
+	}
+
+	return overlayPath, nil
+}
+
+func schemataBinaryName(goos string) string {
+	if goos == "windows" {
+		return "pkg.test.exe"
+	}
+
+	return "pkg.test"
 }
 
 // RunTestBinary executes a precompiled test binary in pkgDir with
