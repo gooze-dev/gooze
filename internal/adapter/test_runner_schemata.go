@@ -75,7 +75,7 @@ func (a *LocalTestRunnerAdapter) CompilePackage(ctx context.Context, workDir, pk
 // to mutantID.
 func (p *compiledPackage) Run(ctx context.Context, mutantID string, selectedTests []string) (string, error) {
 	args := []string{"-test.v", "-test.failfast"}
-	if len(selectedTests) > 0 { //gooze:ignore comparison
+	if len(selectedTests) > 0 {
 		args = append(args, "-test.run="+exactMatchPattern(selectedTests))
 	}
 
