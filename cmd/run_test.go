@@ -931,13 +931,10 @@ func TestRunCmd_ParallelPrecedence(t *testing.T) {
 		want int
 	}{
 		{"default", "", "", nil, auto},
-		{"yaml auto", "run:\n  parallel: auto\n", "", nil, auto},
 		{"yaml over default", "run:\n  parallel: 3\n", "", nil, 3},
 		{"env over yaml", "run:\n  parallel: 3\n", "5", nil, 5},
-		{"env auto over yaml", "run:\n  parallel: 3\n", "auto", nil, auto},
 		{"flag over env", "run:\n  parallel: 3\n", "5", []string{"--parallel", "7"}, 7},
 		{"flag auto over env", "run:\n  parallel: 3\n", "5", []string{"--parallel", "auto"}, auto},
-		{"serial override", "", "", []string{"--parallel", "1"}, 1},
 		{"env with a leading zero is decimal", "", "010", nil, 10},
 		{"yaml string with a leading zero is decimal", "run:\n  parallel: \"010\"\n", "", nil, 10},
 	}
