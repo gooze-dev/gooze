@@ -437,7 +437,7 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 	checks := newTestChecks(args.baselinePolicy(), args.TestSelection, args.Workspace).withDiffCoverage(args.mapsDiffCoverage())
 
 	checks.schemata = newSchemataCache(ctx, args.Workspace, w.sources, w.testCommand, run.mutations, gate)
-	defer checks.schemata.Close(ctx)
+	defer checks.schemata.Close()
 
 	testing := time.Now()
 	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, mutantLimits{timeout: args.MutationTimeout, retries: args.TimeoutRetries}, args.Workspace, watch, checks)

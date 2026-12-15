@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,75 +12,62 @@ import (
 
 func TestLocalTestRunnerAdapter_SchemataCompileAndRun(t *testing.T) {
 	root := t.TempDir()
-	write := func(path, content string) {
+	write := func(name, content string) string {
 		t.Helper()
-		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		p := filepath.Join(root, name)
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
 	}
 
-	source := filepath.Join(root, "calc.go")
-	write(filepath.Join(root, "go.mod"), "module calc\n\ngo 1.26\n")
-	write(source, "package calc\n\nfunc Add(a, b int) int { return a + b }\n")
-	write(filepath.Join(root, "calc_test.go"), `package calc
+	write("go.mod", "module calc\n\ngo 1.26\n")
+	source := write("calc.go", "package calc\n\nfunc Add(a, b int) int { return a + b }\n")
+	write("calc_test.go", "package calc\nimport \"testing\"\nfunc TestAdd(t *testing.T) { if Add(2, 3) != 5 { t.Fatal(\"sum\") } }\nfunc TestOther(t *testing.T) {}\n")
 
-import "testing"
-
-func TestAdd(t *testing.T) {
-	if Add(2, 3) != 5 {
-		t.Fatal("wrong sum")
-	}
-}
-
-func TestOther(t *testing.T) {}
-`)
-
-	ovDir := t.TempDir()
-	mutated := filepath.Join(ovDir, "calc.go")
-	helper := filepath.Join(ovDir, "gooze_schemata_active.go")
-	overlay := filepath.Join(ovDir, "overlay.json")
-	binName := "calc.test"
-	if runtime.GOOS == "windows" {
-		binName += ".exe"
-	}
-	binPath := filepath.Join(ovDir, binName)
-
-	write(mutated, `package calc
-
-func Add(a, b int) int {
-switch __goozeActiveMutant {
-case "m-sub":
- return a - b
-default:
- return a + b
-}
-}
-`)
-	write(helper, "package calc\n\nimport __gooze_os \"os\"\n\nvar __goozeActiveMutant = __gooze_os.Getenv(\"GOOZE_ACTIVE_MUTANT\")\n")
-	write(overlay, `{"Replace":{"`+filepath.ToSlash(source)+`":"`+filepath.ToSlash(mutated)+`","`+filepath.ToSlash(filepath.Join(root, "gooze_schemata_active.go"))+`":"`+filepath.ToSlash(helper)+`"}}`)
+	rewritten := []byte("package calc\nfunc Add(a, b int) int {\nswitch __goozeActiveMutant {\ncase \"m-sub\":\nreturn a - b\ndefault:\nreturn a + b\n}\n}\n")
 
 	runner := NewLocalTestRunnerAdapter()
-	out, err := runner.CompileTestBinary(context.Background(), root, source, overlay, binPath)
+	binPath, out, err := runner.CompileTestBinary(context.Background(), root, root, "calc", map[string][]byte{source: rewritten})
 	require.NoError(t, err, "compile output: %s", out)
+	defer os.RemoveAll(filepath.Dir(binPath))
 
-	// Unmutated default passes.
 	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "", nil)
-	require.NoError(t, err, "default run output: %s", out)
+	require.NoError(t, err, "default run: %s", out)
 
-	// Active mutant fails and names TestAdd.
 	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", nil)
 	require.Error(t, err)
 	assert.Contains(t, out, "--- FAIL: TestAdd")
 
-	// Selecting only TestOther passes even with the mutant active.
 	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", []string{"TestOther"})
-	require.NoError(t, err, "selected run output: %s", out)
+	require.NoError(t, err, "selected run: %s", out)
 
-	// Skipping TestAdd passes even with the mutant active.
 	runner.SkipTests(".", []string{"TestAdd"})
 	out, err = runner.RunTestBinary(context.Background(), root, root, binPath, "m-sub", nil)
-	require.NoError(t, err, "skipped run output: %s", out)
+	require.NoError(t, err, "skipped run: %s", out)
+
+	// Compile failure cleans up temp dir and returns error.
+	badBin, _, err := runner.CompileTestBinary(context.Background(), root, root, "calc", map[string][]byte{source: []byte("package calc\nfunc Broken(")})
+	require.Error(t, err)
+	assert.Empty(t, badBin)
+
+	// Package with no test files produces no binary and returns error.
+	noTests := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(noTests, "go.mod"), []byte("module nt\n\ngo 1.26\n"), 0o600))
+	ntSrc := filepath.Join(noTests, "nt.go")
+	require.NoError(t, os.WriteFile(ntSrc, []byte("package nt\nfunc F() int { return 1 }\n"), 0o600))
+	ntBin, _, err := runner.CompileTestBinary(context.Background(), noTests, noTests, "nt", map[string][]byte{ntSrc: []byte("package nt\nfunc F() int { return 1 }\n")})
+	require.Error(t, err)
+	assert.Empty(t, ntBin)
 }
 
-func TestBinaryTestFlags(t *testing.T) {
-	got := binaryTestFlags([]string{"-tags=integration", "-race", "-short", "-skip=TestSlow", "-test.parallel=2"})
-	assert.Equal(t, []string{"-test.short", "-test.skip=TestSlow", "-test.parallel=2"}, got)
+func TestSchemataHelpers(t *testing.T) {
+	assert.Equal(t, []string{"-test.short", "-test.skip=TestSlow", "-test.parallel=2"}, binaryTestFlags([]string{"-tags=integration", "-race", "-short", "-skip=TestSlow", "-test.parallel=2"}))
+	assert.Equal(t, "pkg.test.exe", schemataBinaryName("windows"))
+	assert.Equal(t, "pkg.test", schemataBinaryName("linux"))
+	assert.Equal(t, "pkg.test", schemataBinaryName("zos"))
+
+	// Unwritable temp dir fails writeSchemataOverlay cleanly.
+	_, err := writeSchemataOverlay(filepath.Join(t.TempDir(), "missing"), "/pkg", "calc", map[string][]byte{"/pkg/a.go": []byte("package calc\n")})
+	require.Error(t, err)
+	_, err = writeSchemataOverlay(filepath.Join(t.TempDir(), "missing"), "/pkg", "calc", nil)
+	require.Error(t, err)
 }
