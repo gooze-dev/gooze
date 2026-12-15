@@ -2,8 +2,6 @@ package domain
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 	"strings"
 
 	m "gooze.dev/pkg/gooze/internal/model"
@@ -43,24 +41,8 @@ func testStatus(ctx context.Context, testAdapter TestRunnerAdapter, workDir, tes
 	}
 
 	output, testErr := runMutantTests(ctx, testAdapter, string(workDir), string(testPath), string(overlay))
-	if testErr != nil {
-		if ctx.Err() != nil || errors.Is(testErr, ErrMemoryLimit) || errors.Is(testErr, ErrDiskLimit) {
-			return rpt.Timeout, ""
-		}
 
-		if isBuildFailure(output) {
-			slog.Debug("Mutation did not compile", "test", testPath)
-			return rpt.Error, ""
-		}
-
-		return rpt.Killed, killingTest(output)
-	}
-
-	if strings.Contains(output, "[no test files]") {
-		return rpt.NotCovered, ""
-	}
-
-	return rpt.Survived, ""
+	return classifyMutantOutput(ctx, output, testErr, testPath)
 }
 
 // failPrefix starts the line go test -v writes for a failing test, example

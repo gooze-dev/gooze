@@ -127,6 +127,12 @@ func (a *LocalTestRunnerAdapter) runGoTest(ctx context.Context, workDir, testFil
 
 	cmd.Env = append(append(os.Environ(), "GOTMPDIR="+buildTmp, "TMPDIR="+testTmp), a.env...)
 
+	return a.runCommand(cmd, []string{buildTmp, testTmp})
+}
+
+// runCommand starts cmd, watches memory and disk limits, reaps orphans and
+// returns combined output and any limit or exit error.
+func (a *LocalTestRunnerAdapter) runCommand(cmd *exec.Cmd, diskDirs []string) (string, error) {
 	var stdout, stderr outputBuffer
 
 	cmd.Stdout = &stdout
@@ -139,7 +145,7 @@ func (a *LocalTestRunnerAdapter) runGoTest(ctx context.Context, workDir, testFil
 	}
 
 	overMemory := watchMemory(cmd, a.memoryLimit)
-	overDisk := watchDisk(func() { _ = killGroup(cmd) }, []string{buildTmp, testTmp}, a.diskLimit)
+	overDisk := watchDisk(func() { _ = killGroup(cmd) }, diskDirs, a.diskLimit)
 	err := cmd.Wait()
 
 	reapOrphans(cmd)

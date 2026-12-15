@@ -435,6 +435,10 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 	}
 
 	checks := newTestChecks(args.baselinePolicy(), args.TestSelection, args.Workspace).withDiffCoverage(args.mapsDiffCoverage())
+
+	checks.schemata = newSchemataCache(ctx, args.Workspace, w.sources, w.orchestrator, run.mutations, gate)
+	defer checks.schemata.Close(ctx)
+
 	testing := time.Now()
 	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, mutantLimits{timeout: args.MutationTimeout, retries: args.TimeoutRetries}, args.Workspace, watch, checks)
 
@@ -1781,10 +1785,12 @@ func (w *workflow) runMutation(
 		return mutationOutcome{mutation: mutation, result: resultForStatus(mutation, rpt.NotCovered)}
 	}
 
+	checks.schemata.prepare(ctx, mutation)
+
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
 
 	started := time.Now()
-	result, retried, err := runRetrying(ctx, ws, mutation, limits)
+	result, retried, err := runRetrying(ctx, checks.schemata.wrap(ws), mutation, limits)
 	elapsed := time.Since(started)
 
 	mutation.MutatedCode = nil
