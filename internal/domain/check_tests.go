@@ -86,8 +86,6 @@ type testChecks struct {
 	// trustUncovered reports a mutant no mapped test runs as not covered; a
 	// deep-copy workspace's tests may run it in a binary they build.
 	trustUncovered bool
-	// schemata holds per-package compiled mutant schemata binaries, or nil.
-	schemata *schemataCache
 }
 
 type packageCoverage struct {
