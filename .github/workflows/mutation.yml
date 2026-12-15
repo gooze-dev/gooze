@@ -23,6 +23,7 @@ permissions:
   packages: read           # pull the baseline from GHCR
 
 env:
+  GOOZE_VERSION: v1.8.0
   REPORTS_REF: ghcr.io/${{ github.repository }}/gooze-reports:main
   GOOZE_REGISTRY_USERNAME: ${{ github.actor }}
   GOOZE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
@@ -44,8 +45,15 @@ jobs:
     - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         go-version-file: go.mod
+    - name: Cache gooze
+      id: gooze-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/go/bin/gooze
+        key: gooze-${{ runner.os }}-${{ runner.arch }}-${{ env.GOOZE_VERSION }}
     - name: Install gooze
-      run: go install gooze.dev/pkg/gooze@v1.8.0
+      if: steps.gooze-cache.outputs.cache-hit != 'true'
+      run: go install gooze.dev/pkg/gooze@${{ env.GOOZE_VERSION }}
 
       # Full runs reuse the main baseline, so unchanged files are skipped. A
       # diff run only mutates changed lines, which the cache can't skip.
@@ -88,8 +96,15 @@ jobs:
     - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         go-version-file: go.mod
+    - name: Cache gooze
+      id: gooze-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/go/bin/gooze
+        key: gooze-${{ runner.os }}-${{ runner.arch }}-${{ env.GOOZE_VERSION }}
     - name: Install gooze
-      run: go install gooze.dev/pkg/gooze@v1.8.0
+      if: steps.gooze-cache.outputs.cache-hit != 'true'
+      run: go install gooze.dev/pkg/gooze@${{ env.GOOZE_VERSION }}
 
       # Pull main's baseline first so the merge keeps unchanged (cached) reports
       # alongside the shards' freshly-tested ones.
