@@ -166,8 +166,11 @@ func TestSimpleUI_OtherDisplays(t *testing.T) {
 
 	ui := NewSimpleUI(cmd)
 	ctx := context.Background()
-	if err := ui.Start(ctx); err != nil {
-		t.Fatalf("Start() error = %v", err)
+	if err := ui.StartEstimate(ctx); err != nil {
+		t.Fatalf("StartEstimate() error = %v", err)
+	}
+	if err := ui.StartTest(ctx); err != nil {
+		t.Fatalf("StartTest() error = %v", err)
 	}
 	ui.Wait(ctx)
 	ui.Close(ctx)
@@ -251,8 +254,12 @@ func TestSimpleUI_Start_CanceledContextFails(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := NewSimpleUI(&cobra.Command{}).Start(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Start() = %v, want context.Canceled", err)
+	ui := NewSimpleUI(&cobra.Command{})
+	if err := ui.StartEstimate(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("StartEstimate() = %v, want context.Canceled", err)
+	}
+	if err := ui.StartTest(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("StartTest() = %v, want context.Canceled", err)
 	}
 }
 

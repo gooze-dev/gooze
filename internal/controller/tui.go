@@ -39,40 +39,22 @@ func NewTUI(output io.Writer) *TUI {
 	return &TUI{output: output}
 }
 
-// Start initializes the UI with the specified mode.
-func (t *TUI) Start(ctx context.Context, options ...StartOption) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	config := &StartConfig{mode: ModeEstimate}
-	for _, opt := range options {
-		opt(config)
-	}
-
-	var model tea.Model
-	// Equivalent: ModeTest is the highest mode, so >= is ==.
-	if config.mode == ModeTest { //gooze:ignore comparison(>=) reason=equivalent
-		model = newTestExecutionModel()
-	} else {
-		model = newEstimateModel()
-	}
-
-	return t.startWithModel(model)
-}
-
 // StartEstimate initializes the UI in estimation mode.
 func (t *TUI) StartEstimate(ctx context.Context) error {
-	return t.Start(ctx, WithEstimateMode())
+	return t.startWithModel(ctx, newEstimateModel())
 }
 
 // StartTest initializes the UI in test execution mode.
 func (t *TUI) StartTest(ctx context.Context) error {
-	return t.Start(ctx, WithTestMode())
+	return t.startWithModel(ctx, newTestExecutionModel())
 }
 
 // startWithModel initializes the UI with a specific model.
-func (t *TUI) startWithModel(model tea.Model) error {
+func (t *TUI) startWithModel(ctx context.Context, model tea.Model) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
