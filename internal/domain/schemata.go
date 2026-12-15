@@ -191,8 +191,10 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 	originals := readPackageFiles(ctx, c.fs, entry.byFile)
 
 	excluded := map[string]bool{}
+	withLines := true
+
 	for {
-		files, pkgName, byBase, included := rewritePackageFiles(entry, originals, excluded)
+		files, pkgName, byBase, included := rewritePackageFiles(entry, originals, excluded, withLines)
 		if len(included) < 2 {
 			break
 		}
@@ -209,11 +211,19 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 
 		offending := offendingMutants(output, byBase)
 		if len(offending) == 0 {
+			if withLines {
+				withLines = false
+				continue
+			}
+
 			slog.Info("Falling back to per-mutant overlay", "package", packageOf(sample.Source.Origin.ShortPath), "output", output)
+
 			break
 		}
 
 		maps.Copy(excluded, offending)
+
+		withLines = true
 	}
 
 	entry.state = schemataClosed
@@ -235,12 +245,17 @@ func readPackageFiles(ctx context.Context, fs SourceFSAdapter, byFile map[string
 	return originals
 }
 
-func rewritePackageFiles(entry *pkgSchemata, originals map[string][]byte, excluded map[string]bool) (map[string][]byte, string, map[string][]mutantLineRange, map[string]bool) {
+func rewritePackageFiles(entry *pkgSchemata, originals map[string][]byte, excluded map[string]bool, withLines bool) (map[string][]byte, string, map[string][]mutantLineRange, map[string]bool) {
 	files, byBase, included := map[string][]byte{}, map[string][]mutantLineRange{}, map[string]bool{}
 	pkgName := ""
 
 	for _, filePath := range slices.Sorted(maps.Keys(entry.byFile)) {
-		name, code, ranges, err := buildFileSchemata(originals[filePath], entry.byFile[filePath], excluded)
+		lineFile := ""
+		if withLines {
+			lineFile = filepath.ToSlash(filePath)
+		}
+
+		name, code, ranges, err := buildFileSchemata(lineFile, originals[filePath], entry.byFile[filePath], excluded)
 		if err != nil || len(ranges) == 0 {
 			continue
 		}

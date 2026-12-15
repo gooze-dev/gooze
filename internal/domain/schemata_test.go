@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
@@ -42,9 +43,10 @@ func TestBuildFileSchemata(t *testing.T) {
 		mkEdit(original, "m-label", "x > 0", "x >= 0"),
 	}
 
-	pkgName, code, ranges, err := buildFileSchemata(original, edits, map[string]bool{"m-mul": true})
+	pkgName, code, ranges, err := buildFileSchemata("", original, edits, map[string]bool{"m-mul": true})
 	require.NoError(t, err)
 	assert.Equal(t, "sample", pkgName)
+	assert.NotContains(t, string(code), "//line ")
 
 	included, lines := map[string]bool{}, strings.Split(string(code), "\n")
 	for _, r := range ranges {
@@ -60,14 +62,33 @@ func TestBuildFileSchemata(t *testing.T) {
 	_, parseErr := parser.ParseFile(token.NewFileSet(), "sample.go", code, 0)
 	require.NoError(t, parseErr)
 
+	// With lineFile set, //line directives preserve original file and line numbers across rewritten and subsequent functions.
+	_, linedCode, _, err := buildFileSchemata("/repo/sample.go", original, edits, map[string]bool{"m-mul": true})
+	require.NoError(t, err)
+	assert.Contains(t, string(linedCode), "//line /repo/sample.go:2\n")
+	assert.Contains(t, string(linedCode), "//line /repo/sample.go:5\n")
+	fset := token.NewFileSet()
+	parsed, parseErr := parser.ParseFile(fset, "gooze_m_sample.go", linedCode, 0)
+	require.NoError(t, parseErr)
+	funcLines := map[string]int{}
+	for _, decl := range parsed.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			pos := fset.Position(fn.Pos())
+			funcLines[fn.Name.Name] = pos.Line
+		}
+	}
+	assert.Equal(t, 6, funcLines["Pad"])
+	assert.Equal(t, 7, funcLines["Single"])
+	assert.Equal(t, 9, funcLines["WithLabel"])
+
 	// No eligible mutants -> nil code/ranges; invalid Go -> error.
-	pkgName, code, ranges, err = buildFileSchemata(original, edits[:1], nil)
+	pkgName, code, ranges, err = buildFileSchemata("", original, edits[:1], nil)
 	require.NoError(t, err)
 	assert.Equal(t, "sample", pkgName)
 	assert.Nil(t, code)
 	assert.Nil(t, ranges)
 
-	_, _, _, err = buildFileSchemata([]byte("package ???"), edits, nil)
+	_, _, _, err = buildFileSchemata("", []byte("package ???"), edits, nil)
 	require.Error(t, err)
 
 	// Size cap boundary: 14-byte body * 2 edits = 28 bytes.
@@ -78,13 +99,13 @@ func TestBuildFileSchemata(t *testing.T) {
 	small := []byte("package s\n\nfunc F(a, b int) int { return a + b }\n")
 	sEdits := []mutantEdit{mkEdit(small, "m1", "+", "-"), mkEdit(small, "m2", "+", "*")}
 	maxSchemataFuncBytes = 28
-	_, code, ranges, err = buildFileSchemata(small, sEdits, nil)
+	_, code, ranges, err = buildFileSchemata("", small, sEdits, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, code)
 	assert.Len(t, ranges, 2)
 
 	maxSchemataFuncBytes = 27
-	_, code, ranges, err = buildFileSchemata(small, sEdits, nil)
+	_, code, ranges, err = buildFileSchemata("", small, sEdits, nil)
 	require.NoError(t, err)
 	assert.Nil(t, code)
 	assert.Empty(t, ranges)
@@ -136,7 +157,7 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	runner := &fakeSchemataRunner{
-		badByAttempt: []string{"m3", "m4"},
+		badIDs: []string{"m3", "m4"},
 		runResults: map[string]fakeRun{
 			"m1": {out: "--- FAIL: TestAdd (0.00s)\n", err: errors.New("exit 1")},
 			"m2": {out: "PASS\n"},
@@ -177,8 +198,9 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.Equal(t, 0, runner.compileCalls)
 
 	cache.prepare(ctx, mut1, time.Nanosecond)
-	assert.Equal(t, 3, runner.compileCalls)
+	assert.Equal(t, 5, runner.compileCalls)
 	assert.True(t, runner.lastHasDeadline)
+	assert.Contains(t, string(runner.lastFiles[srcPath]), "//line "+filepath.ToSlash(srcPath)+":")
 	assert.Equal(t, schemataReady, entry.state)
 	assert.Equal(t, map[string]int{srcPath: 2, onePath: 1}, fs.reads)
 
@@ -262,7 +284,7 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		{"mixed package names pb>pa", map[string][]byte{"a.go": origB, "b.go": origA}, [][3]string{{"a1", "a.go", bSub}, {"b1", "b.go", aSub}}, nil, nil, 0},
 		{"unreadable source", nil, [][3]string{{"a1", "a.go", aSub}, {"a2", "a.go", aMul}}, nil, nil, 0},
 		{"FindProjectRoot error", map[string][]byte{"a.go": origA}, [][3]string{{"a1", "a.go", aSub}, {"a2", "a.go", aMul}}, errors.New("no go.mod"), nil, 0},
-		{"unrelated compile failure", map[string][]byte{"a.go": origA}, [][3]string{{"a1", "a.go", aSub}, {"a2", "a.go", aMul}}, nil, errors.New("build failed"), 1},
+		{"unrelated compile failure", map[string][]byte{"a.go": origA}, [][3]string{{"a1", "a.go", aSub}, {"a2", "a.go", aMul}}, nil, errors.New("build failed"), 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pkgDir := filepath.Join("/repo", "p")
@@ -391,7 +413,7 @@ type fakeRun struct {
 
 type fakeSchemataRunner struct {
 	TestRunnerAdapter
-	badByAttempt    []string
+	badIDs          []string
 	compileErr      error
 	compileCalls    int
 	closeCalls      int
@@ -410,11 +432,13 @@ func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string,
 	if r.compileErr != nil {
 		return nil, "fatal compiler error", r.compileErr
 	}
-	if r.compileCalls <= len(r.badByAttempt) {
-		badID := r.badByAttempt[r.compileCalls-1]
+	for _, badID := range r.badIDs {
 		for origPath, code := range files {
 			for i, line := range strings.Split(string(code), "\n") {
 				if strings.Contains(line, strconv.Quote(badID)) {
+					if strings.Contains(string(code), "//line ") {
+						return nil, filepath.ToSlash(origPath) + ":3:1: simulated error", errors.New("compile error")
+					}
 					return nil, SchemataFilePrefix + filepath.Base(origPath) + ":" + strconv.Itoa(i+1) + ":1: simulated error", errors.New("compile error")
 				}
 			}
