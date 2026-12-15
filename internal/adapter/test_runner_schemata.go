@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gooze.dev/pkg/gooze/internal/domain"
@@ -12,10 +13,10 @@ import (
 var _ domain.SchemataTestRunner = (*LocalTestRunnerAdapter)(nil)
 
 // schemataTestFlags are standard go test binary flags forwarded as -test.<name>.
-var schemataTestFlags = map[string]bool{
-	"bench": true, "benchmem": true, "benchtime": true, "cpu": true, "failfast": true, "fullpath": true,
-	"fuzz": true, "fuzzminimizetime": true, "fuzztime": true, "list": true, "paniconexit0": true, "parallel": true,
-	"run": true, "short": true, "shuffle": true, "skip": true, "timeout": true, "v": true,
+var schemataTestFlags = []string{
+	"bench", "benchmem", "benchtime", "cpu", "failfast", "fullpath",
+	"fuzz", "fuzzminimizetime", "fuzztime", "list", "paniconexit0", "parallel",
+	"run", "short", "shuffle", "skip", "timeout", "v",
 }
 
 // CompileTestBinary builds a package's test binary once using `go test -c` and
@@ -68,7 +69,7 @@ func binaryTestFlags(flags []string) []string {
 		switch {
 		case strings.HasPrefix(name, "test."):
 			kept = append(kept, "-"+trimmed)
-		case schemataTestFlags[name]:
+		case slices.Contains(schemataTestFlags, name):
 			kept = append(kept, "-test."+trimmed)
 		}
 	}
