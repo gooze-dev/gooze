@@ -1,14 +1,11 @@
 package controller
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"strings"
 
-	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/tw"
 	"github.com/spf13/cobra"
 	"gooze.dev/pkg/gooze/internal/domain"
 	m "gooze.dev/pkg/gooze/internal/model"
@@ -69,45 +66,22 @@ func (s *SimpleUI) DisplayEstimation(ctx context.Context, estimation domain.Esti
 }
 
 func renderEstimationTable(estimation domain.Estimation) string {
-	var tableBuffer bytes.Buffer
-
-	table := tablewriter.NewTable(&tableBuffer,
-		tablewriter.WithRendition(tw.Rendition{
-			Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
-		}),
-		tablewriter.WithAlignment(tw.Alignment{tw.AlignLeft, tw.AlignCenter}),
-		tablewriter.WithFooterAutoFormat(tw.On),
-	)
+	header := []string{"PATH", mutationsHeader}
+	footer := []string{fmt.Sprintf("TOTAL FILES %d", len(estimation.Files)), fmt.Sprintf("%d", estimation.Total)}
 
 	// Equivalent mutants: counts and lengths are never negative.
 	withCache := estimation.Cached > 0 //gooze:ignore comparison
 	if withCache {
-		table.Header("Path", "Mutations", "Cache")
-	} else {
-		table.Header("Path", "Mutations")
+		header = append(header, "CACHE")
+		footer = append(footer, fmt.Sprintf("%d CACHED", estimation.Cached))
 	}
 
+	rows := make([][]string, 0, len(estimation.Files))
 	for _, file := range estimation.Files {
-		if err := table.Append(estimationRow(file, withCache)); err != nil {
-			return fmt.Sprintf("failed to render estimation table: %v\n", err)
-		}
+		rows = append(rows, estimationRow(file, withCache))
 	}
 
-	footer := []string{
-		fmt.Sprintf("Total Files %d", len(estimation.Files)),
-		fmt.Sprintf("%d", estimation.Total),
-	}
-	if withCache {
-		footer = append(footer, fmt.Sprintf("%d cached", estimation.Cached))
-	}
-
-	table.Footer(footer)
-
-	if err := table.Render(); err != nil {
-		return fmt.Sprintf("failed to render estimation table: %v\n", err)
-	}
-
-	return tableBuffer.String()
+	return renderTable(header, rows, footer, "<^")
 }
 
 func estimationRow(file domain.FileEstimate, withCache bool) []string {
