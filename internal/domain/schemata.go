@@ -195,16 +195,13 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 			return
 		}
 
-		prev := len(excluded)
-		for id := range offendingMutants(output, byBase) {
-			excluded[id] = true
-		}
-
-		// Equivalent: excluded only grows, so == is <=.
-		if len(excluded) == prev { //gooze:ignore comparison
+		offending := offendingMutants(output, byBase)
+		if len(offending) == 0 {
 			slog.Info("Falling back to per-mutant overlay", "package", packageOf(sample.Source.Origin.ShortPath), "output", output)
 			break
 		}
+
+		maps.Copy(excluded, offending)
 	}
 
 	entry.state = schemataClosed
