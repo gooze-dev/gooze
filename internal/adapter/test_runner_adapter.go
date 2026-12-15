@@ -80,6 +80,10 @@ func (a *LocalTestRunnerAdapter) SkipTests(pkg string, tests []string) {
 // skipFlags returns flags with a -skip of the tests to skip in the package of
 // testFile, combined with the last -skip of flags.
 func (a *LocalTestRunnerAdapter) skipFlags(workDir, testFile string, flags []string) []string {
+	return a.mergeSkipFlags(workDir, testFile, "-skip", flags)
+}
+
+func (a *LocalTestRunnerAdapter) mergeSkipFlags(workDir, testFile, flagName string, flags []string) []string {
 	a.mu.Lock()
 	tests := a.skips[filepath.Clean(packageArg(workDir, testFile))]
 	a.mu.Unlock()
@@ -88,12 +92,8 @@ func (a *LocalTestRunnerAdapter) skipFlags(workDir, testFile string, flags []str
 		return flags
 	}
 
-	quoted := make([]string, len(tests))
-	for i, test := range tests {
-		quoted[i] = regexp.QuoteMeta(test)
-	}
-
-	pattern := "^(" + strings.Join(quoted, "|") + ")$"
+	pattern := exactMatchPattern(tests)
+	prefix := flagName + "="
 
 	// The project's flags give values after =, so its -skip is -skip=value.
 	var kept []string
@@ -101,7 +101,7 @@ func (a *LocalTestRunnerAdapter) skipFlags(workDir, testFile string, flags []str
 	for _, flag := range flags {
 		// Unwrapped: go test splits a -skip on / and | outside parentheses,
 		// so the project's subtest skips keep working.
-		if value, ok := strings.CutPrefix(flag, "-skip="); ok {
+		if value, ok := strings.CutPrefix(flag, prefix); ok {
 			pattern = value + "|" + pattern
 			continue
 		}
@@ -109,7 +109,16 @@ func (a *LocalTestRunnerAdapter) skipFlags(workDir, testFile string, flags []str
 		kept = append(kept, flag)
 	}
 
-	return append(kept, "-skip", pattern)
+	return append(kept, flagName, pattern)
+}
+
+func exactMatchPattern(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = regexp.QuoteMeta(name)
+	}
+
+	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
 // runGoTest runs go test with flags after gooze's own, under the adapter's

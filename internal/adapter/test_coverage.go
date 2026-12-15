@@ -83,12 +83,7 @@ func (a *LocalTestRunnerAdapter) packageCoverage(ctx context.Context, workDir, t
 
 // RunSelectedTests is RunMutantTest that runs only tests.
 func (a *LocalTestRunnerAdapter) RunSelectedTests(ctx context.Context, workDir, testFile, overlay string, tests []string) (string, error) {
-	quoted := make([]string, len(tests))
-	for i, test := range tests {
-		quoted[i] = regexp.QuoteMeta(test)
-	}
-
-	flags := append([]string{"-failfast", "-run", "^(" + strings.Join(quoted, "|") + ")$"}, a.flags...)
+	flags := append([]string{"-failfast", "-run", exactMatchPattern(tests)}, a.flags...)
 
 	return a.runGoTest(ctx, workDir, testFile, overlay, a.skipFlags(workDir, testFile, flags))
 }
