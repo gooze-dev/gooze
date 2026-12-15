@@ -79,11 +79,6 @@ func (to *orchestrator) NewWorkspace(mode WorkspaceMode) Workspace {
 	}
 }
 
-func (to *orchestrator) schemataRunner() SchemataTestRunner {
-	runner, _ := to.testAdapter.(SchemataTestRunner)
-	return runner
-}
-
 // TestMutation runs a single mutation in a throwaway workspace.
 func (to *orchestrator) TestMutation(ctx context.Context, mode WorkspaceMode, mutation m.Mutation) (m.Result, error) {
 	ws := to.NewWorkspace(mode)
