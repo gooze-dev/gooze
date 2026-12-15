@@ -1789,6 +1789,7 @@ func (w *workflow) runMutation(
 	}
 
 	ws.schemata.prepare(ctx, mutation, limits.timeout)
+	defer ws.schemata.finish(mutation)
 
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
 
