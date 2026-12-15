@@ -27,9 +27,10 @@ const SchemataEnvVar = "GOOZE_ACTIVE_MUTANT"
 
 const (
 	schemataIdent = "__goozeActiveMutant"
-	// shortcut: functions whose expanded schemata exceeds 256 KiB fall back to per-mutant overlay; batch per-function if large functions dominate.
-	maxSchemataFuncBytes = 256 << 10
 )
+
+// shortcut: functions whose expanded schemata exceeds 256 KiB fall back to per-mutant overlay; batch per-function if large functions dominate.
+var maxSchemataFuncBytes = 256 << 10
 
 var schemataDiagRe = regexp.MustCompile(`([^/\s\\:]+):(\d+):`)
 
@@ -135,7 +136,7 @@ func hasLabeledStmt(body *ast.BlockStmt) bool {
 		_, isLabel := n.(*ast.LabeledStmt)
 		found = found || isLabel
 
-		return !found && n != nil
+		return !found
 	})
 
 	return found
@@ -150,7 +151,8 @@ func diffRange(original, mutated []byte) (start, end int, repl []byte, ok bool) 
 	}
 
 	end, mutEnd := len(original), len(mutated)
-	for end > prefix && mutEnd > prefix && original[end-1] == mutated[mutEnd-1] {
+	// Equivalent: end and mutEnd start >= prefix and decrement by 1, so > is !=.
+	for end > prefix && mutEnd > prefix && original[end-1] == mutated[mutEnd-1] { //gooze:ignore comparison
 		end--
 		mutEnd--
 	}
@@ -200,7 +202,7 @@ type pkgSchemata struct {
 
 func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSAdapter, testCmd TestCommand, mutations pkg.FileSpill[m.Mutation], gate *CoverageIndex) *schemataCache {
 	runner, ok := testCmd.(SchemataTestRunner)
-	if workspace == WorkspaceDeepCopy || !ok || runner == nil {
+	if workspace == WorkspaceDeepCopy || !ok {
 		return nil
 	}
 
@@ -217,7 +219,11 @@ func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSA
 }
 
 func indexMutation(ctx context.Context, fs SourceFSAdapter, pkgs map[string]*pkgSchemata, mut m.Mutation, gate *CoverageIndex) {
-	if _, skip := resultWithoutRun(mut, gate); skip || mut.Source.Origin == nil || mut.Source.Test == nil || len(mut.MutatedCode) == 0 {
+	if mut.Source.Origin == nil || mut.Source.Test == nil || len(mut.MutatedCode) == 0 {
+		return
+	}
+
+	if _, skip := resultWithoutRun(mut, gate); skip {
 		return
 	}
 
@@ -271,24 +277,22 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 	}
 
 	excluded := map[string]bool{}
-	for attempt := 1; ; attempt++ {
+	for {
 		binPath, included, byBase, output, ok := c.compilePackage(ctx, root, sample.Source.Origin.FullPath, tmpDir, entry, excluded)
 		if ok {
 			entry.tmpDir, entry.workDir, entry.binPath, entry.included = tmpDir, string(root), binPath, included
-			slog.Info("Compiled package mutant schemata", "package", packageOf(sample.Source.Origin.ShortPath), "mutants", len(included), "attempts", attempt)
+			slog.Info("Compiled package mutant schemata", "package", packageOf(sample.Source.Origin.ShortPath), "mutants", len(included))
 
 			return
 		}
 
-		added := false
-
+		prev := len(excluded)
 		for id := range offendingMutants(output, byBase) {
-			if !excluded[id] {
-				excluded[id], added = true, true
-			}
+			excluded[id] = true
 		}
 
-		if !added {
+		// Equivalent: excluded only grows, so == is <=.
+		if len(excluded) == prev { //gooze:ignore comparison
 			slog.Info("Falling back to per-mutant overlay", "package", packageOf(sample.Source.Origin.ShortPath), "output", output)
 			break
 		}
@@ -299,7 +303,7 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 
 func (c *schemataCache) compilePackage(ctx context.Context, root m.Path, samplePath string, tmpDir m.Path, entry *pkgSchemata, excluded map[string]bool) (string, map[string]bool, map[string][]mutantLineRange, string, bool) {
 	replace, pkgName, byBase, included := c.writeRewrittenFiles(ctx, tmpDir, entry, excluded)
-	if len(included) < 2 || pkgName == "" {
+	if len(included) < 2 {
 		return "", nil, nil, "", false
 	}
 
@@ -310,19 +314,14 @@ func (c *schemataCache) compilePackage(ctx context.Context, root m.Path, sampleP
 	helperPath := c.fs.JoinPath(ctx, string(tmpDir), helperFile)
 	replace[filepath.Join(entry.pkgDir, helperFile)] = string(helperPath)
 
-	overlayBytes, err := json.Marshal(overlay{Replace: replace})
+	overlayBytes, _ := json.Marshal(overlay{Replace: replace})
 	overlayPath := c.fs.JoinPath(ctx, string(tmpDir), "overlay.json")
 
-	if err != nil || writeFile(ctx, c.fs, helperPath, helperSrc) != nil || writeFile(ctx, c.fs, overlayPath, overlayBytes) != nil {
+	if writeFile(ctx, c.fs, helperPath, helperSrc) != nil || writeFile(ctx, c.fs, overlayPath, overlayBytes) != nil {
 		return "", nil, nil, "", false
 	}
 
-	binName := "pkg.test"
-	if runtime.GOOS == "windows" {
-		binName += ".exe"
-	}
-
-	binPath := string(c.fs.JoinPath(ctx, string(tmpDir), binName))
+	binPath := string(c.fs.JoinPath(ctx, string(tmpDir), schemataBinaryName(runtime.GOOS)))
 	output, compileErr := c.runner.CompileTestBinary(ctx, string(root), samplePath, string(overlayPath), binPath)
 	_, statErr := c.fs.FileInfo(ctx, m.Path(binPath))
 
@@ -331,6 +330,14 @@ func (c *schemataCache) compilePackage(ctx context.Context, root m.Path, sampleP
 	}
 
 	return binPath, included, byBase, output, true
+}
+
+func schemataBinaryName(goos string) string {
+	if goos == "windows" {
+		return "pkg.test.exe"
+	}
+
+	return "pkg.test"
 }
 
 func (c *schemataCache) writeRewrittenFiles(ctx context.Context, tmpDir m.Path, entry *pkgSchemata, excluded map[string]bool) (map[string]string, string, map[string][]mutantLineRange, map[string]bool) {
