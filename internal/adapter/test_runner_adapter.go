@@ -185,8 +185,12 @@ func newGoTestCommand(ctx context.Context, workDir, testFile, overlay string, fl
 
 	args = append(append(args, flags...), packageArg(workDir, testFile))
 
-	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Dir = workDir
+	return newCommand(ctx, workDir, "go", args...)
+}
+
+func newCommand(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // callers pass "go" or a compiled test binary in gooze's temp dir.
+	cmd.Dir = dir
 	cmd.WaitDelay = 5 * time.Second
 	setProcessGroup(cmd)
 
