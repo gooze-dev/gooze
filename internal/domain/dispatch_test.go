@@ -34,9 +34,7 @@ func runDispatcher(t *testing.T, workers int, muts []m.Mutation, watch *failFast
 		wg   sync.WaitGroup
 	)
 	for _, q := range queues {
-		wg.Add(1)
-		go func(q <-chan m.Mutation) {
-			defer wg.Done()
+		wg.Go(func() {
 			for mut := range q {
 				if onMut != nil {
 					onMut(ctx, d, mut)
@@ -46,7 +44,7 @@ func runDispatcher(t *testing.T, workers int, muts []m.Mutation, watch *failFast
 				seen = append(seen, mut.ID)
 				mu.Unlock()
 			}
-		}(q)
+		})
 	}
 
 	for _, mut := range muts {
@@ -60,12 +58,9 @@ func runDispatcher(t *testing.T, workers int, muts []m.Mutation, watch *failFast
 }
 
 func TestPkgDispatcher(t *testing.T) {
-	// Nil-safe markReady and idempotence on unseen/ready/drained states.
-	var nilDisp *pkgDispatcher
-	nilDisp.markReady("/repo/a")
+	(*pkgDispatcher)(nil).markReady("/repo/a")
 
 	// slow blocks in setup until all 4 mutants of fast finish across idle workers.
-	slowDir := filepath.Join("/repo", "slow")
 	var fastDone atomic.Int32
 	fastAllDone := make(chan struct{})
 	seen := runDispatcher(t, 4, []m.Mutation{
@@ -73,14 +68,14 @@ func TestPkgDispatcher(t *testing.T) {
 		dispatchMut("fast", "f.go", "f1"), dispatchMut("fast", "f.go", "f2"),
 		dispatchMut("fast", "f.go", "f3"), dispatchMut("fast", "f.go", "f4"),
 	}, nil, func(ctx context.Context, d *pkgDispatcher, mut m.Mutation) {
-		dir := packageDir(mut)
-		if dir == slowDir && d.state(dir) == pkgPreparing {
+		switch {
+		case mut.ID == "s1":
 			select {
 			case <-fastAllDone:
 			case <-ctx.Done():
 			}
-		} else if dir != slowDir {
-			d.markReady(dir)
+		case mut.ID[0] == 'f':
+			d.markReady(packageDir(mut))
 			if fastDone.Add(1) == 4 {
 				close(fastAllDone)
 			}
@@ -101,20 +96,18 @@ func TestPkgDispatcher(t *testing.T) {
 	}, watch, nil)
 	assert.ElementsMatch(t, []string{"p1-1", "p1-2", "p1-3", "p1-4", "p2-1", "p3-1", "p3-2", "p4-1"}, seen)
 
-	// Cancel while waiting for ready cleans up buffered spills.
+	// Cancel while waiting for ready cleans up spills; markReady on unseen is a no-op.
 	ctx, cancel := context.WithCancel(context.Background())
-	queues := makeQueues(2)
-	d := newPkgDispatcher(nil, queues)
+	q := make(chan m.Mutation, 1)
+	d := newPkgDispatcher(nil, []chan m.Mutation{q})
 	defer d.closeActive()
 
 	d.markReady("/repo/unseen")
-	assert.Equal(t, pkgUnseen, d.state("/repo/unseen"))
-	go func() { <-queues[0] }()
+	assert.Equal(t, pkgUnseen, d.states["/repo/unseen"])
 	require.NoError(t, d.push(ctx, dispatchMut("a", "a.go", "a1")))
 	require.NoError(t, d.push(ctx, dispatchMut("a", "a.go", "a2")))
 	cancel()
 	assert.ErrorIs(t, d.drain(ctx), context.Canceled)
-	closeQueues(queues)
 }
 
 type barrierOrchestrator struct {
@@ -153,8 +146,8 @@ func TestWorkflow_ParallelPackagesCheckConcurrently(t *testing.T) {
 	defer spill.Close()
 
 	orch := &barrierOrchestrator{allIn: make(chan struct{})}
-	checks := newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceOverlay)
 	wf := &workflow{orchestrator: orch, progress: startReporter{}}
+	checks := newTestChecks(baselinePolicy{runs: 1}, TestSelectionPackage, WorkspaceOverlay)
 	reports, _, err := wf.testReports(ctx, spill, nil, Selection{}, 3, mutantLimits{timeout: 5 * time.Second}, WorkspaceOverlay, nil, checks, nil)
 	require.NoError(t, err)
 	defer reports.Close()
@@ -191,8 +184,6 @@ func TestConsumeMutations_SkippedScoutMarksReady(t *testing.T) {
 	require.NoError(t, d.drain(ctx))
 	close(q)
 	require.NoError(t, <-done)
-
-	out := <-results
-	assert.Equal(t, "m2", out.mutation.ID)
+	assert.Equal(t, "m2", (<-results).mutation.ID)
 	assert.Empty(t, results)
 }

@@ -9,14 +9,11 @@ import (
 	pkg "gooze.dev/pkg/gooze/pkg"
 )
 
-// maxActivePackages caps how many packages are buffered concurrently during
-// interleaved dispatch, bounding both open spill files and /tmp schemata
-// binaries.
+// maxActivePackages caps concurrent buffered packages to bound open spills and /tmp binaries.
 const maxActivePackages = 32
 
 // pkgDispatchState tracks one package's dispatch lifecycle:
-//
-//	pkgUnseen ──(scout sent)──► pkgPreparing ──(setup done)──► pkgReady ──(drained)──► pkgDrained
+// pkgUnseen -> pkgPreparing -> pkgReady -> pkgDrained.
 type pkgDispatchState int
 
 const (
@@ -26,9 +23,8 @@ const (
 	pkgDrained                           // drained; later non-contiguous mutants dispatch directly
 )
 
-// pkgDispatcher interleaves packages across worker queues (up to
-// min(len(queues), maxActivePackages) active at once) so workers compile and
-// check distinct packages in parallel instead of stalling behind one package.
+// pkgDispatcher interleaves up to min(len(queues), maxActivePackages) packages
+// across worker queues so workers compile and baseline distinct packages in parallel.
 type pkgDispatcher struct {
 	watch     *failFastWatch
 	queues    []chan m.Mutation
@@ -52,8 +48,6 @@ func newPkgDispatcher(watch *failFastWatch, queues []chan m.Mutation) *pkgDispat
 	}
 }
 
-// markReady transitions dir from pkgPreparing to pkgReady after its one-time
-// package setup completes and notifies the dispatcher in completion order.
 func (d *pkgDispatcher) markReady(dir string) {
 	if d == nil {
 		return
@@ -71,21 +65,30 @@ func (d *pkgDispatcher) markReady(dir string) {
 	d.mu.Unlock()
 }
 
-func (d *pkgDispatcher) state(dir string) pkgDispatchState {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	return d.states[dir]
-}
-
 func (d *pkgDispatcher) push(ctx context.Context, mut m.Mutation) error {
 	dir := packageDir(mut)
 
-	switch d.state(dir) {
+	d.mu.Lock()
+	st := d.states[dir]
+	d.mu.Unlock()
+
+	switch st {
 	case pkgDrained:
 		return dispatch(ctx, d.queues, mut)
 	case pkgPreparing, pkgReady:
-		return d.buffer(dir, mut)
+		spill := d.pending[dir]
+		if spill == nil {
+			var err error
+
+			spill, err = pkg.NewFileSpill[m.Mutation]()
+			if err != nil {
+				return fmt.Errorf("create package mutations spill: %w", err)
+			}
+
+			d.pending[dir] = spill
+		}
+
+		return spill.Append(mut)
 	case pkgUnseen:
 		// Equivalent: active never exceeds maxActive, so == is >=.
 		if d.active == d.maxActive { //gooze:ignore comparison
@@ -104,22 +107,6 @@ func (d *pkgDispatcher) push(ctx context.Context, mut m.Mutation) error {
 	default:
 		return nil
 	}
-}
-
-func (d *pkgDispatcher) buffer(dir string, mut m.Mutation) error {
-	spill := d.pending[dir]
-	if spill == nil {
-		var err error
-
-		spill, err = pkg.NewFileSpill[m.Mutation]()
-		if err != nil {
-			return fmt.Errorf("create package mutations spill: %w", err)
-		}
-
-		d.pending[dir] = spill
-	}
-
-	return spill.Append(mut)
 }
 
 func (d *pkgDispatcher) drain(ctx context.Context) error {

@@ -1460,9 +1460,12 @@ func (w *workflow) loadCoverage(ctx context.Context, profile m.Path) (*CoverageI
 func (w *workflow) testReports(
 	ctx context.Context,
 	mutations pkg.FileSpill[m.Mutation],
-	gate *CoverageIndex, sel Selection, threads int,
-	limits mutantLimits, workspace WorkspaceMode,
-	watch *failFastWatch, checks *testChecks, schemata *schemataCache,
+	gate *CoverageIndex, sel Selection,
+	threads int,
+	limits mutantLimits,
+	workspace WorkspaceMode,
+	watch *failFastWatch,
+	checks *testChecks, schemata *schemataCache,
 ) (pkg.FileSpill[m.Report], *collectorResult, error) {
 	reports, err := newReportSpill()
 	if err != nil {
