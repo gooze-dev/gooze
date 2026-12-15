@@ -13,24 +13,24 @@ func TestRenderTable(t *testing.T) {
 			align:  "<>",
 			want:   " PACKAGE │ SCORE \n",
 		},
-		"header and footer without rows": {
-			header: []string{"PATH", "MUTATIONS"},
-			footer: []string{"TOTAL FILES 0", "0"},
-			align:  "<^",
-			want:   " PATH          │ MUTATIONS \n───────────────┼───────────\n TOTAL FILES 0 │     0     \n",
+		"single-column footer without rows": {
+			header: []string{"PATH"},
+			footer: []string{"TOTAL"},
+			align:  "<",
+			want:   " PATH  \n───────\n TOTAL \n",
 		},
 		"alignments, UTF-8, short row, and footer": {
-			header: []string{"NAME", "MID", "NUM", "NOTE"},
-			rows:   [][]string{{"café.go", "12", "7", "ok"}, {"b.go", "1"}},
-			footer: []string{"TOTAL", "12345", "100%", ""},
+			header: []string{"NAME", "MID", "NUM", "NOTE", "EXTRA"},
+			rows:   [][]string{{"café.go", "12", "7", "ok", "x"}, {"b.go", "1"}},
+			footer: []string{"TOTAL", "12345", "100%", "", "y"},
 			align:  "<^>",
 			want: "" +
-				" NAME    │  MID  │  NUM │ NOTE \n" +
-				"─────────┼───────┼──────┼──────\n" +
-				" café.go │  12   │    7 │ ok   \n" +
-				" b.go    │   1   │      │      \n" +
-				"─────────┼───────┼──────┼──────\n" +
-				" TOTAL   │ 12345 │ 100% │      \n",
+				" NAME    │  MID  │  NUM │ NOTE │ EXTRA \n" +
+				"─────────┼───────┼──────┼──────┼───────\n" +
+				" café.go │  12   │    7 │ ok   │ x     \n" +
+				" b.go    │   1   │      │      │       \n" +
+				"─────────┼───────┼──────┼──────┼───────\n" +
+				" TOTAL   │ 12345 │ 100% │      │ y     \n",
 		},
 	}
 
