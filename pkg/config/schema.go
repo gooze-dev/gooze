@@ -30,9 +30,9 @@ type Field struct {
 	Enum []string
 	// IntEnum reports whether a KindEnum field also accepts an integer.
 	IntEnum bool
-	// Min and Max, when non-nil, are the inclusive bounds of a KindInt or
-	// KindFloat field's value. CheckInt and CheckFloat validate a value
-	// against them.
+	// Min and Max, when non-nil, are the inclusive bounds of a KindInt,
+	// KindFloat or IntEnum field's numeric value. CheckInt and CheckFloat
+	// validate a value against them.
 	Min *int
 	Max *int
 	// Children are the keys of a KindObject field.
@@ -105,6 +105,7 @@ func mutagenField() Field {
 const (
 	offValue  = "off"
 	fileValue = "file"
+	autoValue = "auto"
 )
 
 // failFastPolicies are run.fail_fast's values, the default first.
@@ -115,7 +116,11 @@ var diffTestsPolicies = []string{fileValue, "unchanged", offValue}
 
 func runField() Field {
 	return Field{Name: "run", Kind: KindObject, Doc: "Mutation run settings.", Children: append([]Field{
-		{Name: "parallel", Kind: KindInt, Default: 0, Min: new(0), Doc: "Number of concurrent mutation workers. 0 uses Go's GOMAXPROCS."},
+		{
+			Name: "parallel", Kind: KindEnum, Default: autoValue, IntEnum: true,
+			Enum: []string{autoValue}, Min: new(1),
+			Doc: "Number of concurrent mutation workers, or auto to use Go's GOMAXPROCS.",
+		},
 		{Name: "mutation_timeout", Kind: KindInt, Default: 120, Min: new(1), Doc: "Per-mutation timeout in seconds; with run.timeout_factor, the most a derived timeout can be."},
 		{Name: "mutation_memory", Kind: KindInt, Default: 0, Init: 1024, Min: new(0), Doc: "Memory limit of a mutation's tests in MiB, all their processes together; above it they are killed and the mutation is reported as a timeout. 0 sets no limit of its own, but the tests of each mutant still stop at half of the memory of the machine or its container, which only a runaway mutant reaches. Linux only."},
 		{Name: "mutation_disk", Kind: KindInt, Default: 0, Init: 1024, Min: new(0), Doc: "Disk space limit of a mutation's tests in MiB, for their temp files and their build; above it they are killed and the mutation is reported as a timeout. 0 is no limit."},
@@ -231,7 +236,7 @@ func reportField() Field {
 			Doc: "How gooze report view writes surviving mutants: text, github (workflow annotations on the lines, then the text summary), sarif (a SARIF 2.1.0 log for code scanning), codeclimate (a Code Climate JSON report for GitLab Code Quality; gitlab is the same) or metrics (the score and counts as a GitLab metrics report).",
 		},
 		{
-			Name: "gate", Kind: KindEnum, Default: "auto", Enum: []string{"auto", diffName, "total", "none"},
+			Name: "gate", Kind: KindEnum, Default: autoValue, Enum: []string{autoValue, diffName, "total", "none"},
 			Doc: "Which scope's thresholds decide exit code 3 in gooze report view and merge: the changed lines of a --diff run (diff), the whole project (total) or neither (none). auto gates every scope shown: the reports' own, or both with gooze report merge --scope diff,total.",
 		},
 		{

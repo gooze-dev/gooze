@@ -233,9 +233,9 @@ func TestRunCmd_RejectsOutOfRangeParallel(t *testing.T) {
 	// Rebind run.parallel to a fresh, unset flag so later tests see the default.
 	defer newRunCmd()
 
-	cmd.SetArgs([]string{"run", "--parallel", "-1", "./..."})
+	cmd.SetArgs([]string{"run", "--parallel", "0", "./..."})
 	err := cmd.Execute()
-	require.EqualError(t, err, "invalid run.parallel: -1 is out of range: must be at least 0")
+	require.EqualError(t, err, "invalid run.parallel: 0 is out of range: must be at least 1")
 }
 
 func TestRunCmd_CoverageProfileFlag(t *testing.T) {
@@ -763,7 +763,7 @@ func TestRunCmd_FlagDefaultsMatchSchema(t *testing.T) {
 	t.Setenv("GOOZE_RUN_FAIL_FAST", "gate")
 
 	for _, cmd := range []*cobra.Command{runCmd, newRunCmd()} {
-		assert.Equal(t, "0", cmd.Flags().Lookup(runParallelFlagName).DefValue)
+		assert.Equal(t, "auto", cmd.Flags().Lookup(runParallelFlagName).DefValue)
 		assert.Equal(t, "120", cmd.Flags().Lookup(mutationTimeoutFlagName).DefValue)
 		assert.Equal(t, "0", cmd.Flags().Lookup(mutationMemoryFlagName).DefValue)
 		assert.Equal(t, "0", cmd.Flags().Lookup(mutationDiskFlagName).DefValue)
@@ -790,7 +790,7 @@ func TestRunCmd_HelpShowsSchemaDefaults(t *testing.T) {
 	cmd.SetArgs([]string{"run", "--help"})
 	require.NoError(t, cmd.Execute())
 
-	assert.Regexp(t, `--parallel int\s+number of parallel workers for mutation testing; 0, the default, uses Go's GOMAXPROCS\n`, output.String())
+	assert.Regexp(t, `--parallel string\s+number of parallel workers for mutation testing, or auto to use Go's GOMAXPROCS \(default "auto"\)`, output.String())
 	assert.Regexp(t, `--mutation-timeout int\s+timeout duration for testing a mutation in seconds; with run.timeout_factor, the most a derived timeout can be \(default 120\)`, output.String())
 	assert.Regexp(t, `--mutation-disk int\s+disk space limit of a mutation's tests in MiB, for their temp files and their build; 0, the default, is no limit\n`, output.String())
 	assert.Regexp(t, `--mutation-memory int\s+memory limit of a mutation's tests in MiB, all their processes together; 0, the default, stops them at half of the memory of the machine or container \(linux only\)\n`, output.String())
@@ -931,12 +931,12 @@ func TestRunCmd_ParallelPrecedence(t *testing.T) {
 		want int
 	}{
 		{"default", "", "", nil, auto},
-		{"yaml auto", "run:\n  parallel: 0\n", "", nil, auto},
+		{"yaml auto", "run:\n  parallel: auto\n", "", nil, auto},
 		{"yaml over default", "run:\n  parallel: 3\n", "", nil, 3},
 		{"env over yaml", "run:\n  parallel: 3\n", "5", nil, 5},
-		{"env auto over yaml", "run:\n  parallel: 3\n", "0", nil, auto},
+		{"env auto over yaml", "run:\n  parallel: 3\n", "auto", nil, auto},
 		{"flag over env", "run:\n  parallel: 3\n", "5", []string{"--parallel", "7"}, 7},
-		{"flag auto over env", "run:\n  parallel: 3\n", "5", []string{"--parallel", "0"}, auto},
+		{"flag auto over env", "run:\n  parallel: 3\n", "5", []string{"--parallel", "auto"}, auto},
 		{"serial override", "", "", []string{"--parallel", "1"}, 1},
 		{"env with a leading zero is decimal", "", "010", nil, 10},
 		{"yaml string with a leading zero is decimal", "run:\n  parallel: \"010\"\n", "", nil, 10},

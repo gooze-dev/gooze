@@ -13,7 +13,7 @@ func TestDefaults(t *testing.T) {
 		KeyNoCache:                      false,
 		KeyNoUpdateCheck:                false,
 		KeyPathsExclude:                 []string{},
-		KeyRunParallel:                  0,
+		KeyRunParallel:                  "auto",
 		KeyRunMutationTimeout:           120,
 		KeyRunMutationMemory:            0,
 		KeyRunMutationDisk:              0,
@@ -73,8 +73,10 @@ func TestLookup_Leaf(t *testing.T) {
 	field, ok := Lookup("run.parallel")
 	require.True(t, ok)
 	assert.Equal(t, "parallel", field.Name)
-	assert.Equal(t, KindInt, field.Kind)
-	assert.Equal(t, 0, field.Default)
+	assert.Equal(t, KindEnum, field.Kind)
+	assert.True(t, field.IntEnum)
+	assert.Equal(t, []string{"auto"}, field.Enum)
+	assert.Equal(t, "auto", field.Default)
 	assert.NotEmpty(t, field.Doc)
 }
 
@@ -176,7 +178,7 @@ func TestSchema_ReturnsCopy(t *testing.T) {
 
 func TestSchema_Bounds(t *testing.T) {
 	want := map[string][2]*int{
-		KeyRunParallel:               {new(0), nil},
+		KeyRunParallel:               {new(1), nil},
 		KeyRunMutationTimeout:        {new(1), nil},
 		KeyRunMutationMemory:         {new(0), nil},
 		KeyRunMutationDisk:           {new(0), nil},
@@ -204,6 +206,8 @@ func TestSchema_Bounds(t *testing.T) {
 		switch {
 		case field.Kind == KindFloat:
 			assert.NoError(t, field.CheckFloat(field.Default.(float64)), key)
+		case field.Kind == KindEnum && field.IntEnum:
+			assert.Contains(t, field.Enum, field.Default, key)
 		case field.Min != nil || field.Max != nil:
 			assert.Equal(t, KindInt, field.Kind, key)
 			assert.NoError(t, field.CheckInt(field.Default.(int)), key)
