@@ -130,8 +130,11 @@ func diffRange(original, mutated []byte) (start, end int, repl []byte, ok bool) 
 	}
 
 	end, mutEnd := len(original), len(mutated)
-	// Equivalent: end and mutEnd start >= prefix and decrement by 1, so > is !=.
-	for end > prefix && mutEnd > prefix && original[end-1] == mutated[mutEnd-1] { //gooze:ignore comparison
+	for range min(end, mutEnd) - prefix {
+		if original[end-1] != mutated[mutEnd-1] {
+			break
+		}
+
 		end--
 		mutEnd--
 	}

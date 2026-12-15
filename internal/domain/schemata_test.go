@@ -125,6 +125,8 @@ func TestDiffRangeAndOffendingMutants(t *testing.T) {
 		{"axb", "ab", "", 1, 2},
 		{"az", "ab", "b", 1, 2},
 		{"ab", "az", "z", 1, 2},
+		{"aa", "aaa", "a", 2, 2},
+		{"aba", "acba", "c", 1, 1},
 	} {
 		start, end, repl, ok := diffRange([]byte(tc.a), []byte(tc.b))
 		require.True(t, ok)
