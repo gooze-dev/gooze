@@ -126,7 +126,6 @@ func (t *TUI) DisplayEstimation(ctx context.Context, estimation domain.Estimatio
 	}
 
 	if err != nil {
-		t.send(estimationMsg{err: err})
 		return err
 	}
 

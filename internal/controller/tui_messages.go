@@ -8,7 +8,6 @@ type estimationMsg struct {
 	hint      string
 	paths     int
 	fileStats map[string]fileStat
-	err       error
 }
 
 type upcomingMsg struct {
