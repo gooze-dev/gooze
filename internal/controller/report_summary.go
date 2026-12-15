@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"bytes"
 	"cmp"
 	"fmt"
 	"slices"
@@ -9,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/tw"
 	"gooze.dev/pkg/gooze/internal/domain"
 	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
@@ -146,31 +143,15 @@ func (s logSection) write(name, options, title string, body func()) {
 }
 
 func renderFileSummaryTable(summary domain.ReportSummary) string {
-	var buf bytes.Buffer
-
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRendition(tw.Rendition{
-			Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
-		}),
-		tablewriter.WithAlignment(tw.Alignment{tw.AlignLeft, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight}),
-		// Auto-formatting would space out the score's decimal point.
-		tablewriter.WithFooterAutoFormat(tw.Off),
-	)
-	table.Header("Path", "Mutations", "Killed", "Survived", "Not covered", "Timeout", "Error", "Score")
-
+	rows := make([][]string, 0, len(summary.Files))
 	for _, file := range summary.Files {
-		if err := table.Append(summaryRow(file.Path, file.Summary)); err != nil {
-			return fmt.Sprintf("failed to render report summary: %v\n", err)
-		}
+		rows = append(rows, summaryRow(file.Path, file.Summary))
 	}
 
-	table.Footer(summaryRow(fmt.Sprintf("TOTAL FILES %d", len(summary.Files)+summary.HiddenFiles), summary.Score.Summary))
+	header := []string{"PATH", mutationsHeader, "KILLED", "SURVIVED", "NOT COVERED", "TIMEOUT", "ERROR", "SCORE"}
+	footer := summaryRow(fmt.Sprintf("TOTAL FILES %d", len(summary.Files)+summary.HiddenFiles), summary.Score.Summary)
 
-	if err := table.Render(); err != nil {
-		return fmt.Sprintf("failed to render report summary: %v\n", err)
-	}
-
-	return buf.String()
+	return renderTable(header, rows, footer, "<>>>>>>>")
 }
 
 func summaryRow(label string, counts rpt.Summary) []string {
@@ -341,15 +322,7 @@ func writeStats(out *strings.Builder, summary domain.ReportSummary, section logS
 
 // renderPackageStats renders the table of the statistics per package.
 func renderPackageStats(packages []domain.PackageStats) string {
-	var buf bytes.Buffer
-
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRendition(tw.Rendition{
-			Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
-		}),
-		tablewriter.WithAlignment(tw.Alignment{tw.AlignLeft, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight, tw.AlignRight}),
-	)
-	table.Header("Package", "Files", "Functions", "Mutations", "Score", "Median function", "Min function")
+	rows := make([][]string, 0, len(packages))
 
 	for _, pkg := range packages {
 		median, lowest := "-", "-"
@@ -357,17 +330,12 @@ func renderPackageStats(packages []domain.PackageStats) string {
 			median, lowest = fmt.Sprintf("%.2f%%", pkg.MedianScore*100), fmt.Sprintf("%.2f%%", pkg.MinScore*100)
 		}
 
-		row := []string{pkg.Package, strconv.Itoa(pkg.Files), strconv.Itoa(pkg.Functions), strconv.Itoa(pkg.Total), fmt.Sprintf("%.2f%%", pkg.Score()*100), median, lowest}
-		if err := table.Append(row); err != nil {
-			return fmt.Sprintf("failed to render statistics: %v\n", err)
-		}
+		rows = append(rows, []string{pkg.Package, strconv.Itoa(pkg.Files), strconv.Itoa(pkg.Functions), strconv.Itoa(pkg.Total), fmt.Sprintf("%.2f%%", pkg.Score()*100), median, lowest})
 	}
 
-	if err := table.Render(); err != nil {
-		return fmt.Sprintf("failed to render statistics: %v\n", err)
-	}
+	header := []string{"PACKAGE", "FILES", "FUNCTIONS", mutationsHeader, "SCORE", "MEDIAN FUNCTION", "MIN FUNCTION"}
 
-	return buf.String()
+	return renderTable(header, rows, nil, "<>>>>>>")
 }
 
 // writePseudoTested lists the functions every body mutant of survived, ahead
