@@ -121,35 +121,24 @@ func TestDiffRangeAndOffendingMutants(t *testing.T) {
 }
 
 func TestSchemataCache_Lifecycle(t *testing.T) {
-	ctx := context.Background()
-	root := t.TempDir()
-	srcPath := filepath.Join(root, "calc", "calc.go")
-	testPath := filepath.Join(root, "calc", "calc_test.go")
-	onePath := filepath.Join(root, "one", "a.go")
-	original := []byte("package calc\n\nfunc Add(a, b int) int { return a + b }\n")
-	require.NoError(t, os.MkdirAll(filepath.Dir(srcPath), 0o750))
-	require.NoError(t, os.MkdirAll(filepath.Dir(onePath), 0o750))
-	require.NoError(t, os.WriteFile(srcPath, original, 0o600))
-	require.NoError(t, os.WriteFile(onePath, []byte("y"), 0o600))
+	ctx, root := context.Background(), t.TempDir()
+	orig := []byte("package calc\n\nfunc Add(a, b int) int { return a + b }\n")
+	writeFiles(t, root, map[string][]byte{"calc/calc.go": orig, "one/a.go": []byte("y")})
 
-	source := rpt.Source{
-		Origin: &rpt.File{FullPath: srcPath, ShortPath: "calc/calc.go"},
-		Test:   &rpt.File{FullPath: testPath, ShortPath: "calc/calc_test.go"},
-	}
-	mkMut := func(id, op string) m.Mutation {
-		return m.Mutation{ID: id, Source: source, Type: mgen.Arithmetic, Line: 3, MutatedCode: []byte(strings.Replace(string(original), "a + b", "a "+op+" b", 1))}
-	}
-	mut1, mut2, mut3, mut4 := mkMut("m1", "-"), mkMut("m2", "*"), mkMut("m3", "/"), mkMut("m4", "%")
+	calcDir := filepath.Join(root, "calc")
+	srcPath, onePath := filepath.Join(calcDir, "calc.go"), filepath.Join(root, "one", "a.go")
+	mut1 := testMut(calcDir, "calc", "m1", "calc.go", subPlus(orig, "-"))
+	mut2 := testMut(calcDir, "calc", "m2", "calc.go", subPlus(orig, "*"))
+	mut3 := testMut(calcDir, "calc", "m3", "calc.go", subPlus(orig, "/"))
+	mut4 := testMut(calcDir, "calc", "m4", "calc.go", subPlus(orig, "%"))
+	source := mut1.Source
 	gate, err := ParseCoverage([]byte("mode: set\ncalc/calc.go:3.1,3.50 1 1\ncalc/calc.go:99.1,99.10 1 0\n"))
 	require.NoError(t, err)
 
 	fs := &stubSchemataFS{root: m.Path(root), reads: map[string]int{}}
 	runner := &fakeSchemataRunner{
 		badByAttempt: []string{"m3", "m4"},
-		runResults: map[string]struct {
-			out string
-			err error
-		}{
+		runResults: map[string]fakeRun{
 			"m1": {out: "--- FAIL: TestAdd (0.00s)\n", err: errors.New("exit 1")},
 			"m2": {out: "PASS\n"},
 		},
@@ -168,25 +157,23 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	defer spill.Close()
 
 	orch := NewOrchestrator(fs, runner)
-	assert.Nil(t, newSchemataCache(ctx, WorkspaceDeepCopy, fs, orch, spill, gate))
-	assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, nil, spill, gate))
-	assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, plainOrchestrator{}, spill, gate))
-	assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, nil), spill, gate))
+	for _, bad := range []struct {
+		ws   WorkspaceMode
+		orch Orchestrator
+	}{{WorkspaceDeepCopy, orch}, {WorkspaceOverlay, nil}, {WorkspaceOverlay, plainOrchestrator{}}, {WorkspaceOverlay, NewOrchestrator(fs, nil)}} {
+		assert.Nil(t, newSchemataCache(ctx, bad.ws, fs, bad.orch, spill, gate))
+	}
 	assert.NotNil(t, newSchemataCache(ctx, "", fs, orch, spill, gate))
 	fs.reads = map[string]int{}
 
 	cache := newSchemataCache(ctx, WorkspaceOverlay, fs, orch, spill, gate)
 	require.NotNil(t, cache)
-	assert.Equal(t, 1, fs.reads[srcPath])
-	assert.Equal(t, 0, fs.reads[filepath.Join(root, "notest", "a.go")])
-	assert.Equal(t, 0, fs.reads[filepath.Join(root, "empty", "a.go")])
-	assert.Equal(t, 1, fs.reads[onePath])
+	assert.Equal(t, map[string]int{srcPath: 1, onePath: 1}, fs.reads)
 
-	entry := cache.pkgs[filepath.Dir(srcPath)]
+	entry := cache.pkgs[calcDir]
 	assert.Equal(t, schemataPending, entry.state)
 	_, handled := cache.run(ctx, mut1)
 	assert.False(t, handled)
-	// prepare ignores mutations missing Test or Origin without compiling.
 	cache.prepare(ctx, m.Mutation{ID: "m1", Source: rpt.Source{Origin: source.Origin}}, 0)
 	assert.Equal(t, 0, runner.compileCalls)
 
@@ -194,22 +181,23 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.Equal(t, 3, runner.compileCalls)
 	assert.True(t, runner.lastHasDeadline)
 	assert.Equal(t, schemataReady, entry.state)
-	assert.Equal(t, 2, fs.reads[srcPath])
-	assert.Equal(t, 1, fs.reads[onePath])
+	assert.Equal(t, map[string]int{srcPath: 2, onePath: 1}, fs.reads)
 
-	// Nil/missing-source guards.
+	// Nil and invalid-source guards.
 	var nilCache *schemataCache
 	nilCache.prepare(ctx, mut1, 0)
 	nilCache.finish(mut1)
 	nilCache.Close()
 	_, handled = nilCache.run(ctx, mut1)
 	assert.False(t, handled)
-	_, handled = cache.run(ctx, m.Mutation{ID: "m1", Source: rpt.Source{Test: source.Test}})
-	assert.False(t, handled)
-	_, handled = cache.run(ctx, m.Mutation{ID: "m1", Source: rpt.Source{Origin: source.Origin}})
-	assert.False(t, handled)
-	_, handled = cache.run(ctx, m.Mutation{ID: "m1", Source: rpt.Source{Origin: &rpt.File{FullPath: filepath.Join(root, "unknown", "x.go")}, Test: source.Test}})
-	assert.False(t, handled)
+	for _, bad := range []rpt.Source{
+		{Test: source.Test},
+		{Origin: source.Origin},
+		{Origin: &rpt.File{FullPath: filepath.Join(root, "unknown", "x.go")}, Test: source.Test},
+	} {
+		_, handled = cache.run(ctx, m.Mutation{ID: "m1", Source: bad})
+		assert.False(t, handled)
+	}
 
 	fallback := &stubFallbackWorkspace{}
 	ws := cache.wrap(fallback)
@@ -223,7 +211,6 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, rpt.Survived, res2[mgen.Arithmetic][0].Status)
 
-	// Excluded mutant falls back to underlying workspace.
 	res3, err := ws.Run(ctx, mut3)
 	require.NoError(t, err)
 	assert.Equal(t, 1, fallback.calls)
@@ -235,11 +222,10 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.True(t, handled)
 	assert.Equal(t, rpt.Timeout, resCanceled[mgen.Arithmetic][0].Status)
 
-	// Per-package eviction: untracked and non-final mutants keep the binary alive; final mutant closes it.
-	cache.finish(m.Mutation{ID: "untracked", Source: source})
-	cache.finish(mut1)
-	cache.finish(mut2)
-	cache.finish(mut3)
+	// Per-package eviction on final tracked mutant; Close is idempotent.
+	for _, mut := range []m.Mutation{{ID: "untracked", Source: source}, mut1, mut2, mut3} {
+		cache.finish(mut)
+	}
 	assert.Equal(t, 0, runner.closeCalls)
 	assert.Equal(t, schemataReady, entry.state)
 
@@ -247,12 +233,10 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.Equal(t, 1, runner.closeCalls)
 	assert.Equal(t, schemataClosed, entry.state)
 
-	// Extra finish below zero does not close again.
 	entry.state = schemataPending
 	cache.finish(mut1)
 	assert.Equal(t, schemataPending, entry.state)
 
-	// Running after close hits the non-ready state switch and falls back; Close is idempotent.
 	cache.Close()
 	assert.Equal(t, schemataClosed, entry.state)
 	_, handled = cache.run(ctx, mut1)
@@ -265,88 +249,31 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 	ctx := context.Background()
 	origA := []byte("package pa\n\nfunc A(x int) int { return x + 1 }\n")
 	origB := []byte("package pb\n\nfunc B(x int) int { return x + 1 }\n")
+	aSub, aMul, bSub := subPlus(origA, "-"), subPlus(origA, "*"), subPlus(origB, "-")
 
 	for _, tc := range []struct {
-		name       string
-		files      map[string][]byte
-		muts       [][3]string // id, relFile, mutatedContent
-		rootErr    error
-		compileErr error
-		wantCalls  int
+		name               string
+		files              map[string][]byte
+		muts               [][3]string
+		rootErr, compileErr error
+		wantCalls          int
 	}{
-		{
-			name:      "fewer than two mutants",
-			files:     map[string][]byte{"a.go": origA},
-			muts:      [][3]string{{"a1", "a.go", strings.Replace(string(origA), "+", "-", 1)}},
-			wantCalls: 0,
-		},
-		{
-			name:  "mixed package names pa<pb",
-			files: map[string][]byte{"a.go": origA, "b.go": origB},
-			muts: [][3]string{
-				{"a1", "a.go", strings.Replace(string(origA), "+", "-", 1)},
-				{"b1", "b.go", strings.Replace(string(origB), "+", "-", 1)},
-			},
-			wantCalls: 0,
-		},
-		{
-			name:  "mixed package names pb>pa",
-			files: map[string][]byte{"a.go": origB, "b.go": origA},
-			muts: [][3]string{
-				{"a1", "a.go", strings.Replace(string(origB), "+", "-", 1)},
-				{"b1", "b.go", strings.Replace(string(origA), "+", "-", 1)},
-			},
-			wantCalls: 0,
-		},
-		{
-			name:  "unreadable source",
-			files: map[string][]byte{},
-			muts: [][3]string{
-				{"a1", "a.go", strings.Replace(string(origA), "+", "-", 1)},
-				{"a2", "a.go", strings.Replace(string(origA), "+", "*", 1)},
-			},
-			wantCalls: 0,
-		},
-		{
-			name:  "FindProjectRoot error",
-			files: map[string][]byte{"a.go": origA},
-			muts: [][3]string{
-				{"a1", "a.go", strings.Replace(string(origA), "+", "-", 1)},
-				{"a2", "a.go", strings.Replace(string(origA), "+", "*", 1)},
-			},
-			rootErr:   errors.New("no go.mod"),
-			wantCalls: 0,
-		},
-		{
-			name:  "unrelated compile failure",
-			files: map[string][]byte{"a.go": origA},
-			muts: [][3]string{
-				{"a1", "a.go", strings.Replace(string(origA), "+", "-", 1)},
-				{"a2", "a.go", strings.Replace(string(origA), "+", "*", 1)},
-			},
-			compileErr: errors.New("build failed"),
-			wantCalls:  1,
-		},
+		{"fewer than two mutants", map[string][]byte{"a.go": origA}, [][3]string{{"a1", "a.go", aSub}}, nil, nil, 0},
+		{"mixed package names pa<pb", map[string][]byte{"a.go": origA, "b.go": origB}, [][3]string{{"a1", "a.go", aSub}, {"b1", "b.go", bSub}}, nil, nil, 0},
+		{"mixed package names pb>pa", map[string][]byte{"a.go": origB, "b.go": origA}, [][3]string{{"a1", "a.go", bSub}, {"b1", "b.go", aSub}}, nil, nil, 0},
+		{"unreadable source", nil, [][3]string{{"a1", "a.go", aSub}, {"a2", "a.go", aMul}}, nil, nil, 0},
+		{"FindProjectRoot error", map[string][]byte{"a.go": origA}, [][3]string{{"a1", "a.go", aSub}, {"a2", "a.go", aMul}}, errors.New("no go.mod"), nil, 0},
+		{"unrelated compile failure", map[string][]byte{"a.go": origA}, [][3]string{{"a1", "a.go", aSub}, {"a2", "a.go", aMul}}, nil, errors.New("build failed"), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			pkgDir := filepath.Join(root, "p")
-			require.NoError(t, os.MkdirAll(pkgDir, 0o750))
-			for name, data := range tc.files {
-				require.NoError(t, os.WriteFile(filepath.Join(pkgDir, name), data, 0o600))
-			}
+			writeFiles(t, pkgDir, tc.files)
 
-			var muts []m.Mutation
-			for _, spec := range tc.muts {
-				muts = append(muts, m.Mutation{
-					ID: spec[0], Type: mgen.Arithmetic, MutatedCode: []byte(spec[2]),
-					Source: rpt.Source{
-						Origin: &rpt.File{FullPath: filepath.Join(pkgDir, spec[1]), ShortPath: "p/" + spec[1]},
-						Test:   &rpt.File{FullPath: filepath.Join(pkgDir, "a_test.go"), ShortPath: "p/a_test.go"},
-					},
-				})
+			muts := make([]m.Mutation, len(tc.muts))
+			for i, s := range tc.muts {
+				muts[i] = testMut(pkgDir, "p", s[0], s[1], s[2])
 			}
-
 			spill, err := pkg.FromSlice(muts)
 			require.NoError(t, err)
 			defer spill.Close()
@@ -369,43 +296,30 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		})
 	}
 
-	// Spill Range error returns nil; unparseable and zero-eligible files are skipped while two 1-mutant files compile together.
 	t.Run("spill error and partial package files", func(t *testing.T) {
 		root := t.TempDir()
 		pkgDir := filepath.Join(root, "p")
-		require.NoError(t, os.MkdirAll(pkgDir, 0o750))
-		origC := []byte("package pa\n\nconst onlyConst = 1\n")
 		origD := []byte("package pa\n\nfunc D(x int) int { return x + 2 }\n")
 		origE := []byte("package pa\n\nfunc E(x int) int { return x + 3 }\n")
-		for name, data := range map[string][]byte{"a.go": origA, "b.go": []byte("package ???"), "c.go": origC, "d.go": origD, "e.go": origE} {
-			require.NoError(t, os.WriteFile(filepath.Join(pkgDir, name), data, 0o600))
-		}
+		writeFiles(t, pkgDir, map[string][]byte{
+			"a.go": origA, "b.go": []byte("package ???"), "c.go": []byte("package pa\n\nconst onlyConst = 1\n"), "d.go": origD, "e.go": origE,
+		})
 
-		mk := func(id, name, code string) m.Mutation {
-			return m.Mutation{
-				ID: id, Type: mgen.Arithmetic, MutatedCode: []byte(code),
-				Source: rpt.Source{
-					Origin: &rpt.File{FullPath: filepath.Join(pkgDir, name), ShortPath: "p/" + name},
-					Test:   &rpt.File{FullPath: filepath.Join(pkgDir, "a_test.go"), ShortPath: "p/a_test.go"},
-				},
-			}
-		}
+		fs, runner := &stubSchemataFS{root: m.Path(root), reads: map[string]int{}}, &fakeSchemataRunner{}
+		orch := NewOrchestrator(fs, runner)
+		mutA1 := testMut(pkgDir, "p", "a1", "a.go", aSub)
 
-		badSpill, err := pkg.FromSlice([]m.Mutation{mk("a1", "a.go", strings.Replace(string(origA), "+", "-", 1))})
+		badSpill, err := pkg.FromSlice([]m.Mutation{mutA1})
 		require.NoError(t, err)
 		require.NoError(t, badSpill.Close())
-		fs := &stubSchemataFS{root: m.Path(root), reads: map[string]int{}}
-		runner := &fakeSchemataRunner{}
-		orch := NewOrchestrator(fs, runner)
 		assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, orch, badSpill, nil))
 
-		mutA1 := mk("a1", "a.go", strings.Replace(string(origA), "+", "-", 1))
 		spill, err := pkg.FromSlice([]m.Mutation{
-			mk("d1", "d.go", strings.Replace(string(origD), "+", "-", 1)),
+			testMut(pkgDir, "p", "d1", "d.go", subPlus(origD, "-")),
 			mutA1,
-			mk("badb", "b.go", "package !!!"),
-			mk("constc", "c.go", "package pa\n\nconst onlyConst = 0\n"),
-			mk("e1", "e.go", strings.Replace(string(origE), "+", "-", 1)),
+			testMut(pkgDir, "p", "badb", "b.go", "package !!!"),
+			testMut(pkgDir, "p", "constc", "c.go", "package pa\n\nconst onlyConst = 0\n"),
+			testMut(pkgDir, "p", "e1", "e.go", subPlus(origE, "-")),
 		})
 		require.NoError(t, err)
 		defer spill.Close()
@@ -415,13 +329,33 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		c.prepare(ctx, mutA1, -time.Second)
 		assert.Equal(t, 1, runner.compileCalls)
 		assert.False(t, runner.lastHasDeadline)
-		assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, "b.go"))
-		assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, "c.go"))
-		assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, "e.go"))
-		assert.True(t, c.pkgs[pkgDir].included["a1"])
-		assert.True(t, c.pkgs[pkgDir].included["d1"])
+		for _, skipped := range []string{"b.go", "c.go", "e.go"} {
+			assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, skipped))
+		}
+		assert.Equal(t, map[string]bool{"a1": true, "d1": true}, c.pkgs[pkgDir].included)
 		c.Close()
 	})
+}
+
+func writeFiles(t *testing.T, base string, files map[string][]byte) {
+	t.Helper()
+	for rel, data := range files {
+		p := filepath.Join(base, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		require.NoError(t, os.WriteFile(p, data, 0o600))
+	}
+}
+
+func subPlus(src []byte, op string) string { return strings.Replace(string(src), "+", op, 1) }
+
+func testMut(pkgDir, shortPkg, id, file, code string) m.Mutation {
+	return m.Mutation{
+		ID: id, Type: mgen.Arithmetic, Line: 3, MutatedCode: []byte(code),
+		Source: rpt.Source{
+			Origin: &rpt.File{FullPath: filepath.Join(pkgDir, file), ShortPath: shortPkg + "/" + file},
+			Test:   &rpt.File{FullPath: filepath.Join(pkgDir, "a_test.go"), ShortPath: shortPkg + "/a_test.go"},
+		},
+	}
 }
 
 type plainOrchestrator struct{ Orchestrator }
@@ -451,6 +385,11 @@ func (f *stubSchemataFS) FindProjectRoot(_ context.Context, _ m.Path) (m.Path, e
 	return f.root, f.rootErr
 }
 
+type fakeRun struct {
+	out string
+	err error
+}
+
 type fakeSchemataRunner struct {
 	TestRunnerAdapter
 	badByAttempt    []string
@@ -459,10 +398,7 @@ type fakeSchemataRunner struct {
 	closeCalls      int
 	lastHasDeadline bool
 	lastFiles       map[string][]byte
-	runResults      map[string]struct {
-		out string
-		err error
-	}
+	runResults      map[string]fakeRun
 }
 
 func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string, files map[string][]byte) (CompiledPackage, string, error) {
@@ -472,11 +408,9 @@ func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string,
 	if r.compileCalls > 10 {
 		panic("unexpected retry loop in CompilePackage")
 	}
-
 	if r.compileErr != nil {
 		return nil, "fatal compiler error", r.compileErr
 	}
-
 	if r.compileCalls <= len(r.badByAttempt) {
 		badID := r.badByAttempt[r.compileCalls-1]
 		for origPath, code := range files {
@@ -488,17 +422,15 @@ func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string,
 		}
 	}
 
-	return &fakeCompiledPackage{runner: r}, "", nil
+	return r, "", nil
 }
 
-type fakeCompiledPackage struct{ runner *fakeSchemataRunner }
-
-func (p *fakeCompiledPackage) Run(_ context.Context, mutantID string, _ []string) (string, error) {
-	res := p.runner.runResults[mutantID]
+func (r *fakeSchemataRunner) Run(_ context.Context, mutantID string, _ []string) (string, error) {
+	res := r.runResults[mutantID]
 	return res.out, res.err
 }
 
-func (p *fakeCompiledPackage) Close() error {
-	p.runner.closeCalls++
+func (r *fakeSchemataRunner) Close() error {
+	r.closeCalls++
 	return nil
 }
