@@ -68,6 +68,7 @@ func TestBuildFileSchemata(t *testing.T) {
 	_, linedCode, _, err := buildFileSchemata("/repo/sample.go", original, edits, map[string]bool{"m-mul": true})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(string(linedCode), "//go:build !ignore_me\n\n//line /repo/sample.go:3\npackage sample\n"))
+	assert.Contains(t, string(linedCode), "case \"m-sub\":\n//line /repo/sample.go:5\n")
 	fset := token.NewFileSet()
 	parsed, parseErr := parser.ParseFile(fset, "gooze_m_sample.go", linedCode, 0)
 	require.NoError(t, parseErr)
@@ -100,6 +101,18 @@ func TestBuildFileSchemata(t *testing.T) {
 
 	_, _, _, err = buildFileSchemata("", []byte("package ???"), edits, nil)
 	require.Error(t, err)
+
+	// Inline comments before package still place //line at column 1; offset-0 package emits no leading blank line.
+	for _, prefix := range []string{"", "/* c */ ", "/* c */\t"} {
+		src := []byte(prefix + "package s\nfunc F(a, b int) int { return a + b }\n")
+		_, out, _, err := buildFileSchemata("/repo/s.go", src, []mutantEdit{mkEdit(src, "m1", "+", "-")}, nil)
+		require.NoError(t, err)
+		wantPrefix := "//line /repo/s.go:1\npackage s\n"
+		if prefix != "" {
+			wantPrefix = prefix + "\n" + wantPrefix
+		}
+		assert.True(t, strings.HasPrefix(string(out), wantPrefix), "prefix=%q", prefix)
+	}
 
 	// Size cap boundary: 14-byte body * 2 edits = 28 bytes.
 	assert.Equal(t, 256*1024, maxSchemataFuncBytes)
