@@ -76,9 +76,9 @@ func renderEstimationTable(estimation domain.Estimation) string {
 		footer = append(footer, fmt.Sprintf("%d CACHED", estimation.Cached))
 	}
 
-	rows := make([][]string, 0, len(estimation.Files))
-	for _, file := range estimation.Files {
-		rows = append(rows, estimationRow(file, withCache))
+	rows := make([][]string, len(estimation.Files))
+	for i, file := range estimation.Files {
+		rows[i] = estimationRow(file, withCache)
 	}
 
 	return renderTable(header, rows, footer, "<^")

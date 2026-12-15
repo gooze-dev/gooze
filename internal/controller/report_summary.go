@@ -143,9 +143,9 @@ func (s logSection) write(name, options, title string, body func()) {
 }
 
 func renderFileSummaryTable(summary domain.ReportSummary) string {
-	rows := make([][]string, 0, len(summary.Files))
-	for _, file := range summary.Files {
-		rows = append(rows, summaryRow(file.Path, file.Summary))
+	rows := make([][]string, len(summary.Files))
+	for i, file := range summary.Files {
+		rows[i] = summaryRow(file.Path, file.Summary)
 	}
 
 	header := []string{"PATH", mutationsHeader, "KILLED", "SURVIVED", "NOT COVERED", "TIMEOUT", "ERROR", "SCORE"}
@@ -322,15 +322,15 @@ func writeStats(out *strings.Builder, summary domain.ReportSummary, section logS
 
 // renderPackageStats renders the table of the statistics per package.
 func renderPackageStats(packages []domain.PackageStats) string {
-	rows := make([][]string, 0, len(packages))
+	rows := make([][]string, len(packages))
 
-	for _, pkg := range packages {
+	for i, pkg := range packages {
 		median, lowest := "-", "-"
 		if pkg.Scored {
 			median, lowest = fmt.Sprintf("%.2f%%", pkg.MedianScore*100), fmt.Sprintf("%.2f%%", pkg.MinScore*100)
 		}
 
-		rows = append(rows, []string{pkg.Package, strconv.Itoa(pkg.Files), strconv.Itoa(pkg.Functions), strconv.Itoa(pkg.Total), fmt.Sprintf("%.2f%%", pkg.Score()*100), median, lowest})
+		rows[i] = []string{pkg.Package, strconv.Itoa(pkg.Files), strconv.Itoa(pkg.Functions), strconv.Itoa(pkg.Total), fmt.Sprintf("%.2f%%", pkg.Score()*100), median, lowest}
 	}
 
 	header := []string{"PACKAGE", "FILES", "FUNCTIONS", mutationsHeader, "SCORE", "MEDIAN FUNCTION", "MIN FUNCTION"}
