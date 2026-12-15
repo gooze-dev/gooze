@@ -115,7 +115,7 @@ func TestValidateConfig(t *testing.T) {
 		{key: config.KeyRunParallel, value: 0, wantErr: "invalid run.parallel: 0 is out of range: must be at least 1"},
 		{key: config.KeyRunParallel, value: "0", wantErr: "invalid run.parallel: 0 is out of range: must be at least 1"},
 		{key: config.KeyRunParallel, value: -1, wantErr: "invalid run.parallel: -1 is out of range: must be at least 1"},
-		{key: config.KeyRunParallel, value: "", wantErr: `invalid run.parallel: "" is not one of auto, or an integer`},
+		{key: config.KeyRunParallel, value: ""},
 		{key: config.KeyRunParallel, value: "bogus", wantErr: `invalid run.parallel: "bogus" is not one of auto, or an integer`},
 		{key: config.KeyRunMutationTimeout, value: 0, wantErr: "invalid run.mutation_timeout: 0 is out of range: must be at least 1"},
 		{key: config.KeyThresholdTotal, value: 87.5},
@@ -273,6 +273,7 @@ func TestWholeNumber_StringsAreDecimal(t *testing.T) {
 		{value: "0x10", wantErr: `"0x10" is not a whole number`},
 		{value: "0o7", wantErr: `"0o7" is not a whole number`},
 		{value: "1_000", wantErr: `"1_000" is not a whole number`},
+		{value: nil, wantErr: "<nil> is not a whole number"},
 	} {
 		t.Run(fmt.Sprint(tt.value), func(t *testing.T) {
 			got, err := wholeNumber(tt.value)

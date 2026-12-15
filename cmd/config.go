@@ -142,8 +142,7 @@ func validateValue(field config.Field, key string) error {
 	case config.KindBool:
 		return checkBool(value)
 	case config.KindEnum:
-		// Equivalent: log.level is the first IntEnum key alphabetically, so <= is ==.
-		return checkEnum(field, value, key == config.KeyLogLevel) //gooze:ignore comparison
+		return checkEnum(field, value)
 	case config.KindString:
 		return checkSingle(value)
 	case config.KindStringList:
@@ -191,7 +190,7 @@ func wholeNumber(value any) (int, error) {
 	_, isBool := value.(bool)
 	x, isFloat := value.(float64)
 
-	if err != nil || isBool || isFloat && x != math.Trunc(x) {
+	if err != nil || value == nil || isBool || isFloat && x != math.Trunc(x) {
 		return n, fmt.Errorf("%s is not a whole number", describe(value))
 	}
 
@@ -208,8 +207,8 @@ func configInt(key string) int {
 
 // checkEnum accepts one of field.Enum as written, or, for an IntEnum field
 // such as log.level or run.parallel, a listed name in any case, an integer
-// within the field's bounds, or (when allowEmpty is true) nothing.
-func checkEnum(field config.Field, value any, allowEmpty bool) error {
+// within the field's bounds, or nothing (the default).
+func checkEnum(field config.Field, value any) error {
 	names := strings.Join(field.Enum, ", ")
 
 	if !field.IntEnum {
@@ -220,13 +219,13 @@ func checkEnum(field config.Field, value any, allowEmpty bool) error {
 		return fmt.Errorf("%s is not one of %s", describe(value), names)
 	}
 
-	if isScalar(value) {
-		s := strings.ToLower(strings.TrimSpace(cast.ToString(value)))
-		if n, err := strconv.Atoi(s); err == nil {
-			return field.CheckInt(n)
-		}
+	if n, err := wholeNumber(value); err == nil {
+		return field.CheckInt(n)
+	}
 
-		if (allowEmpty && s == "") || slices.Contains(field.Enum, s) {
+	if s, ok := value.(string); ok {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "" || slices.Contains(field.Enum, s) {
 			return nil
 		}
 	}
