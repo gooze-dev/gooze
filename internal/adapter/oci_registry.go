@@ -188,9 +188,9 @@ func replaceStoredReports(archivePath, dir string) (err error) {
 		return fmt.Errorf("create reports dir: %w", err)
 	}
 
-	unpacked, err := os.MkdirTemp(dir, ".gooze-pull-*")
-	if err != nil {
-		return fmt.Errorf("create unpack dir: %w", err)
+	unpacked, mkErr := os.MkdirTemp(dir, ".gooze-pull-*")
+	if mkErr != nil {
+		return fmt.Errorf("create unpack dir: %w", mkErr)
 	}
 
 	defer func() {
