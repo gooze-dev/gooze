@@ -122,38 +122,42 @@ func TestReapStrays_LeavesTheChildrenOfThisSession(t *testing.T) {
 	require.NoError(t, cmd.Wait(), "its exit status is still there to read")
 }
 
-func TestChildPIDs(t *testing.T) {
-	// Missing self/task falls back.
-	_, ok := childPIDs(t.TempDir())
-	assert.False(t, ok)
+func TestCandidatePIDs(t *testing.T) {
+	// Missing self/task falls back to scanning procDir.
+	missingTask := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(missingTask, "42"), 0o750))
+	assert.ElementsMatch(t, []string{"42"}, candidatePIDs(missingTask))
+
+	// Empty self/task falls back to scanning procDir.
+	emptyTask := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(emptyTask, "self", "task"), 0o750))
+	require.NoError(t, os.Mkdir(filepath.Join(emptyTask, "42"), 0o750))
+	assert.ElementsMatch(t, []string{"42", "self"}, candidatePIDs(emptyTask))
 
 	// Missing children file under a task falls back (kernel without CONFIG_PROC_CHILDREN).
 	noChildren := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(noChildren, "self", "task", "1"), 0o750))
-	_, ok = childPIDs(noChildren)
-	assert.False(t, ok)
+	require.NoError(t, os.Mkdir(filepath.Join(noChildren, "42"), 0o750))
+	assert.ElementsMatch(t, []string{"42", "self"}, candidatePIDs(noChildren))
 
-	// Aggregates children across tasks.
+	// Aggregates children across tasks and ignores unrelated top-level entries.
 	proc := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(proc, "99"), 0o750))
+
 	for tid, body := range map[string]string{"1": "10 20\n", "2": "30"} {
 		dir := filepath.Join(proc, "self", "task", tid)
 		require.NoError(t, os.MkdirAll(dir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "children"), []byte(body), 0o600))
 	}
-	pids, ok := childPIDs(proc)
-	require.True(t, ok)
-	assert.ElementsMatch(t, []string{"10", "20", "30"}, pids)
+
+	assert.ElementsMatch(t, []string{"10", "20", "30"}, candidatePIDs(proc))
 }
 
 func TestReapStrays_UsesChildrenFastPathAndFallsBackToProcScan(t *testing.T) {
 	stray := spawnAdoptedStray(t)
 
-	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(stray), "stat"))
-	require.NoError(t, err)
-
 	fakeProc := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(fakeProc, strconv.Itoa(stray)), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(fakeProc, strconv.Itoa(stray), "stat"), stat, 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(fakeProc, strconv.Itoa(stray)), 0o750))
 	childrenFile := filepath.Join(fakeProc, "self", "task", "1", "children")
 	require.NoError(t, os.MkdirAll(filepath.Dir(childrenFile), 0o750))
 	require.NoError(t, os.WriteFile(childrenFile, nil, 0o600))
