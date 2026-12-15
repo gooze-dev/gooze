@@ -173,31 +173,71 @@ func pullFrom(ctx context.Context, src oras.ReadOnlyTarget, reference, dir strin
 		return "", err
 	}
 
-	if err := removeStoredReports(dir); err != nil {
+	if err := replaceStoredReports(archivePath, dir); err != nil {
 		return "", err
-	}
-
-	if err := unTarGz(archivePath, dir); err != nil {
-		return "", fmt.Errorf("unpack reports: %w", err)
 	}
 
 	return root.Digest.String(), nil
 }
 
-// removeStoredReports empties dir but for the shard dirs and the narrowed
-// run's dir, which wait for gooze report merge. A missing dir is empty.
-func removeStoredReports(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+// replaceStoredReports unpacks archivePath into a staging dir inside dir
+// before removing existing reports, so unpack failures leave dir untouched.
+func replaceStoredReports(archivePath, dir string) (err error) {
+	_, statErr := os.Stat(dir)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("create reports dir: %w", err)
 	}
 
+	if errors.Is(statErr, os.ErrNotExist) {
+		defer func() {
+			if err != nil {
+				_ = os.Remove(dir)
+			}
+		}()
+	}
+
+	unpacked, err := os.MkdirTemp(dir, ".gooze-pull-*")
+	if err != nil {
+		return fmt.Errorf("create unpack dir: %w", err)
+	}
+
+	defer func() { _ = os.RemoveAll(unpacked) }()
+
+	if err := unTarGz(archivePath, unpacked); err != nil {
+		return fmt.Errorf("unpack reports: %w", err)
+	}
+
+	return installUnpackedReports(unpacked, dir)
+}
+
+func installUnpackedReports(unpacked, dir string) error {
+	entries, err := os.ReadDir(unpacked)
+	if err != nil {
+		return fmt.Errorf("read unpacked reports: %w", err)
+	}
+
+	if err := removeStoredReports(dir, filepath.Base(unpacked)); err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		if err := os.Rename(filepath.Join(unpacked, entry.Name()), filepath.Join(dir, entry.Name())); err != nil {
+			return fmt.Errorf("install reports: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// removeStoredReports empties dir except for skip, run/, and shard_* dirs.
+func removeStoredReports(dir, skip string) error {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("read reports dir: %w", err)
 	}
 
 	for _, entry := range entries {
-		if entry.IsDir() && (entry.Name() == domain.RunDirName || strings.HasPrefix(entry.Name(), domain.ShardDirPrefix)) {
+		if entry.Name() == skip || (entry.IsDir() && (entry.Name() == domain.RunDirName || strings.HasPrefix(entry.Name(), domain.ShardDirPrefix))) {
 			continue
 		}
 
