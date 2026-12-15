@@ -281,7 +281,7 @@ func rewritePackageFiles(entry *pkgSchemata, originals map[string][]byte, exclud
 // available; handled is false when the caller should fall back to ws.Run.
 func (c *schemataCache) run(ctx context.Context, mutation m.Mutation) (m.Result, bool) {
 	entry := c.entry(mutation)
-	if entry == nil {
+	if entry == nil || !entry.tracked[mutation.ID] {
 		return nil, false
 	}
 
@@ -345,8 +345,24 @@ type schemataWorkspace struct {
 	schemata *schemataCache
 }
 
-func (c *schemataCache) wrap(ws Workspace) *schemataWorkspace {
-	return &schemataWorkspace{Workspace: ws, schemata: c}
+type schemataCheckingWorkspace struct {
+	schemataWorkspace
+	checker TestChecker
+}
+
+// wrap returns a Workspace backed by c's compiled schemata binaries, preserving
+// TestChecker support only when ws itself implements TestChecker.
+func (c *schemataCache) wrap(ws Workspace) Workspace {
+	if c == nil {
+		return ws
+	}
+
+	wrapped := schemataWorkspace{Workspace: ws, schemata: c}
+	if checker, ok := ws.(TestChecker); ok {
+		return &schemataCheckingWorkspace{schemataWorkspace: wrapped, checker: checker}
+	}
+
+	return &wrapped
 }
 
 func (w *schemataWorkspace) Run(ctx context.Context, mutation m.Mutation) (m.Result, error) {
@@ -355,4 +371,31 @@ func (w *schemataWorkspace) Run(ctx context.Context, mutation m.Mutation) (m.Res
 	}
 
 	return w.Workspace.Run(ctx, mutation)
+}
+
+func (w *schemataWorkspace) TestCoverage(ctx context.Context, mutation m.Mutation, perTest bool) (*TestCoverage, error) {
+	reader, ok := w.Workspace.(TestCoverageReader)
+	if !ok {
+		return nil, nil //nolint:nilnil // nil: the underlying workspace can't map coverage.
+	}
+
+	return reader.TestCoverage(ctx, mutation, perTest)
+}
+
+// CheckTests compiles the package's schemata binary once and runs the baseline
+// against it with GOOZE_ACTIVE_MUTANT="", falling back to the underlying
+// TestChecker when schemata is unavailable.
+func (w *schemataCheckingWorkspace) CheckTests(ctx context.Context, mutation m.Mutation) error {
+	w.schemata.prepare(ctx, mutation, 0)
+
+	if err := ctx.Err(); err != nil {
+		return failingTestsError(ctx, mutation, "", err)
+	}
+
+	if entry := w.schemata.entry(mutation); entry != nil && entry.state == schemataReady {
+		output, err := entry.compiled.Run(ctx, "", nil)
+		return failingTestsError(ctx, mutation, output, err)
+	}
+
+	return w.checker.CheckTests(ctx, mutation)
 }

@@ -74,9 +74,13 @@ func (a *LocalTestRunnerAdapter) CompilePackage(ctx context.Context, workDir, pk
 }
 
 // Run executes the precompiled test binary in pkgDir with SchemataEnvVar set
-// to mutantID.
+// to mutantID. An empty mutantID runs the unmutated baseline without -failfast.
 func (p *compiledPackage) Run(ctx context.Context, mutantID string, selectedTests []string) (string, error) {
-	args := []string{"-test.v", "-test.failfast"}
+	args := []string{"-test.v"}
+	if mutantID != "" {
+		args = append(args, "-test.failfast")
+	}
+
 	if len(selectedTests) > 0 {
 		args = append(args, "-test.run="+exactMatchPattern(selectedTests))
 	}
@@ -87,7 +91,7 @@ func (p *compiledPackage) Run(ctx context.Context, mutantID string, selectedTest
 	testTmp := testTempDir()
 	defer os.RemoveAll(testTmp) //nolint:errcheck // best effort cleanup.
 
-	cmd.Env = append(os.Environ(), "TMPDIR="+testTmp, domain.SchemataEnvVar+"="+mutantID)
+	cmd.Env = append(append(os.Environ(), p.adapter.env...), "TMPDIR="+testTmp, domain.SchemataEnvVar+"="+mutantID)
 
 	return p.adapter.runCommand(cmd, []string{testTmp})
 }
