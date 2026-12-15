@@ -13,7 +13,7 @@ import (
 
 const procDir = "/proc"
 
-const pgrpField, sessionField, rssField = 2, 3, 21
+const pgrpField, rssField = 2, 21
 
 // MemoryLimitEnforced reports whether run.mutation_memory stops a mutant's
 // tests on this system.
@@ -99,7 +99,20 @@ func eachProcess(procDir string, visit func(pid int, fields [][]byte)) {
 	}
 
 	for _, name := range names {
-		visitProcess(procDir, name, visit)
+		pid, err := strconv.Atoi(name)
+		if err != nil {
+			continue
+		}
+
+		stat, err := os.ReadFile(filepath.Join(procDir, name, "stat")) //nolint:gosec // as procDir.
+		if err != nil {
+			continue
+		}
+
+		fields := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
+		if len(fields) > rssField {
+			visit(pid, fields)
+		}
 	}
 }
 
@@ -112,23 +125,6 @@ func dirNames(path string) ([]string, error) {
 	defer dir.Close() //nolint:errcheck // read only.
 
 	return dir.Readdirnames(0)
-}
-
-func visitProcess(procDir, name string, visit func(pid int, fields [][]byte)) {
-	pid, err := strconv.Atoi(name)
-	if err != nil {
-		return
-	}
-
-	stat, err := os.ReadFile(filepath.Join(procDir, name, "stat")) //nolint:gosec // as procDir.
-	if err != nil {
-		return
-	}
-
-	fields := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
-	if len(fields) > rssField {
-		visit(pid, fields)
-	}
 }
 
 func statRSS(fields [][]byte, pgid int) int64 {
