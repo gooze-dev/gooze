@@ -27,7 +27,7 @@ func TestTUI_StartWithModel_WaitAndClose(t *testing.T) {
 	var buf bytes.Buffer
 	tui := NewTUI(&buf)
 
-	if err := tui.startWithModel(quitModel{}); err != nil {
+	if err := tui.startWithModel(context.Background(), quitModel{}); err != nil {
 		t.Fatalf("startWithModel error = %v", err)
 	}
 
@@ -86,7 +86,7 @@ func TestTUI_DisplayCompletedTestInfo_WithDiff(t *testing.T) {
 
 	// Start TUI in test mode
 	ctx := context.Background()
-	if err := tui.Start(ctx, WithTestMode()); err != nil {
+	if err := tui.StartTest(ctx); err != nil {
 		t.Fatalf("Start error = %v", err)
 	}
 
@@ -114,7 +114,7 @@ func TestTUI_DisplayCompletedTestInfo_WithoutDiff(t *testing.T) {
 
 	// Start TUI in test mode
 	ctx := context.Background()
-	if err := tui.Start(ctx, WithTestMode()); err != nil {
+	if err := tui.StartTest(ctx); err != nil {
 		t.Fatalf("Start error = %v", err)
 	}
 
@@ -131,7 +131,7 @@ func TestTUI_StartWithMouseCellMotion(t *testing.T) {
 
 	ctx := context.Background()
 	// Test that TUI starts with mouse cell motion enabled (should not error)
-	if err := tui.Start(ctx); err != nil {
+	if err := tui.StartEstimate(ctx); err != nil {
 		t.Fatalf("Start error = %v", err)
 	}
 
@@ -245,7 +245,7 @@ func TestTUI_DisplayUpdateNotice_BeforeStart(t *testing.T) {
 		t.Fatalf("notice not kept for start: %+v", tui.notice)
 	}
 
-	if err := tui.startWithModel(recordingModel{msgs: msgs}); err != nil {
+	if err := tui.startWithModel(context.Background(), recordingModel{msgs: msgs}); err != nil {
 		t.Fatalf("startWithModel error = %v", err)
 	}
 	t.Cleanup(func() { tui.Close(context.Background()) })
@@ -320,7 +320,7 @@ func startRecording(t *testing.T) (*TUI, chan tea.Msg) {
 	msgs := make(chan tea.Msg, 256)
 	tui := headlessTUI(&bytes.Buffer{})
 
-	if err := tui.startWithModel(recordingModel{msgs: msgs}); err != nil {
+	if err := tui.startWithModel(context.Background(), recordingModel{msgs: msgs}); err != nil {
 		t.Fatalf("startWithModel error = %v", err)
 	}
 
@@ -451,19 +451,19 @@ func TestTUI_DisplaysSendNothingOnceCanceled(t *testing.T) {
 	}
 }
 
-// renderedBy starts the TUI with options, closes it and returns what it drew.
-func renderedBy(t *testing.T, options ...StartOption) string {
+// renderedBy starts the TUI with start, closes it and returns what it drew.
+func renderedBy(t *testing.T, start func(*TUI) error) string {
 	t.Helper()
 
 	var buf bytes.Buffer
 
 	tui := headlessTUI(&buf)
-	if err := tui.Start(context.Background(), options...); err != nil {
-		t.Fatalf("Start error = %v", err)
+	if err := start(tui); err != nil {
+		t.Fatalf("start error = %v", err)
 	}
 
 	if tui.state != tuiRunning {
-		t.Fatal("Start did not start the program")
+		t.Fatal("start did not start the program")
 	}
 
 	tui.Close(context.Background())
@@ -472,26 +472,25 @@ func renderedBy(t *testing.T, options ...StartOption) string {
 }
 
 func TestTUI_StartPicksTheModelOfTheMode(t *testing.T) {
-	if got := renderedBy(t, WithTestMode()); !strings.Contains(got, "Initializing test execution") {
+	ctx := context.Background()
+	if got := renderedBy(t, func(tui *TUI) error { return tui.StartTest(ctx) }); !strings.Contains(got, "Initializing test execution") {
 		t.Errorf("test mode drew %q", got)
 	}
 
-	for name, options := range map[string][]StartOption{"estimate mode": {WithEstimateMode()}, "no mode": nil} {
-		if got := renderedBy(t, options...); !strings.Contains(got, "Loading mutation list") {
-			t.Errorf("%s drew %q", name, got)
-		}
+	if got := renderedBy(t, func(tui *TUI) error { return tui.StartEstimate(ctx) }); !strings.Contains(got, "Loading mutation list") {
+		t.Errorf("estimate mode drew %q", got)
 	}
 }
 
 func TestTUI_StartDoesNothingOnceCanceled(t *testing.T) {
 	tui := NewTUI(&bytes.Buffer{})
 
-	if err := tui.Start(canceledContext()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Start error = %v, want context.Canceled", err)
+	if err := tui.StartEstimate(canceledContext()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("StartEstimate error = %v, want context.Canceled", err)
 	}
 
 	if tui.state != tuiIdle || tui.program != nil {
-		t.Fatal("Start started the program with a canceled context")
+		t.Fatal("StartEstimate started the program with a canceled context")
 	}
 }
 
@@ -499,7 +498,7 @@ func TestTUI_StartsOneProgram(t *testing.T) {
 	tui, _ := startRecording(t)
 	program := tui.program
 
-	if err := tui.startWithModel(quitModel{}); err != nil {
+	if err := tui.startWithModel(context.Background(), quitModel{}); err != nil {
 		t.Fatalf("second startWithModel error = %v", err)
 	}
 
@@ -531,8 +530,8 @@ func TestTUI_CloseQuitsEvenWhenCanceled(t *testing.T) {
 	tui.Close(context.Background())
 	tui.Wait(context.Background())
 
-	if err := tui.Start(context.Background()); err != nil {
-		t.Fatalf("Start after Close error = %v", err)
+	if err := tui.StartEstimate(context.Background()); err != nil {
+		t.Fatalf("StartEstimate after Close error = %v", err)
 	}
 
 	if tui.state != tuiClosed || tui.program != nil {

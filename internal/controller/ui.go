@@ -9,37 +9,6 @@ import (
 	m "gooze.dev/pkg/gooze/internal/model"
 )
 
-// StartMode defines the mode of operation for the UI.
-type StartMode int
-
-// Available StartMode values.
-const (
-	ModeEstimate StartMode = iota
-	ModeTest
-)
-
-// StartOption is a functional option for Start method.
-type StartOption func(*StartConfig)
-
-// StartConfig holds configuration for starting the UI.
-type StartConfig struct {
-	mode StartMode
-}
-
-// WithEstimateMode sets the UI to estimation mode.
-func WithEstimateMode() StartOption {
-	return func(c *StartConfig) {
-		c.mode = ModeEstimate
-	}
-}
-
-// WithTestMode sets the UI to test execution mode.
-func WithTestMode() StartOption {
-	return func(c *StartConfig) {
-		c.mode = ModeTest
-	}
-}
-
 // UI defines the interface for displaying mutation testing progress and results.
 // Implementations can use different output methods (simple text, TUI, etc).
 // It satisfies domain.Reporter so it can be injected into the workflow.

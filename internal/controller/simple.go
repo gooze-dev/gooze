@@ -25,19 +25,14 @@ func NewSimpleUI(cmd *cobra.Command) *SimpleUI {
 	return &SimpleUI{cmd: cmd}
 }
 
-// Start initializes the UI.
-func (s *SimpleUI) Start(ctx context.Context, _ ...StartOption) error {
-	return ctx.Err()
-}
-
 // StartEstimate initializes the UI in estimation mode.
 func (s *SimpleUI) StartEstimate(ctx context.Context) error {
-	return s.Start(ctx, WithEstimateMode())
+	return ctx.Err()
 }
 
 // StartTest initializes the UI in test execution mode.
 func (s *SimpleUI) StartTest(ctx context.Context) error {
-	return s.Start(ctx, WithTestMode())
+	return ctx.Err()
 }
 
 // Close finalizes the UI.
