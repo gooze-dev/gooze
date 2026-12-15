@@ -102,7 +102,7 @@ func TestBuildFileSchemata(t *testing.T) {
 	require.Error(t, err)
 
 	// Inline comments before package still place //line at column 1; offset-0 package emits no leading blank line.
-	for _, prefix := range []string{"", "/* c */ ", "/* c */\t"} {
+	for _, prefix := range []string{"", " ", "\t", "/* c */ "} {
 		src := []byte(prefix + "package s\nfunc F(a, b int) int { return a + b }\n")
 		_, out, _, err := buildFileSchemata("/repo/s.go", src, []mutantEdit{mkEdit(src, "m1", "+", "-")}, nil)
 		require.NoError(t, err)
