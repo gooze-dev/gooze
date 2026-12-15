@@ -1746,7 +1746,7 @@ func (w *workflow) consumeMutations(
 				continue
 			}
 
-			outcome := w.runMutation(ctx, runWS, checks, mutation, threadID, limits)
+			outcome := w.runMutation(ctx, runWS, checks, schemata, mutation, threadID, limits)
 			// Recorded before the next mutation, so a stop starts no other test.
 			if outcome.result != nil {
 				watch.record(outcome.mutation, outcome.result)
@@ -1767,13 +1767,16 @@ func (w *workflow) consumeMutations(
 // mutation was queued.
 func (w *workflow) runMutation(
 	ctx context.Context,
-	ws *schemataWorkspace,
+	ws Workspace,
 	checks *testChecks,
+	schemata *schemataCache,
 	mutation m.Mutation,
 	threadID int,
 	limits mutantLimits,
 ) mutationOutcome {
-	if err := w.checkTests(ctx, checks, ws.Workspace, mutation, limits.timeout); err != nil {
+	defer schemata.finish(mutation)
+
+	if err := w.checkTests(ctx, checks, ws, mutation, limits.timeout); err != nil {
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, err: err}
@@ -1781,15 +1784,14 @@ func (w *workflow) runMutation(
 
 	limits.timeout = checks.mutantTimeout(packageDir(mutation), limits.timeout)
 
-	ctx, covered := checks.selectTests(ctx, ws.Workspace, mutation)
+	ctx, covered := checks.selectTests(ctx, ws, mutation)
 	if !covered {
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, result: resultForStatus(mutation, rpt.NotCovered)}
 	}
 
-	ws.schemata.prepare(ctx, mutation, limits.timeout)
-	defer ws.schemata.finish(mutation)
+	schemata.prepare(ctx, mutation, limits.timeout)
 
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
 

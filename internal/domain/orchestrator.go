@@ -285,6 +285,11 @@ func (ws *workspace) runTests(ctx context.Context, testPath m.Path) (rpt.TestSta
 // mutation's package when they fail or don't finish before ctx ends.
 func runUnmutatedTests(ctx context.Context, testAdapter TestRunnerAdapter, workDir, testPath m.Path, mutation m.Mutation, overlay m.Path) error {
 	output, err := testAdapter.RunGoTest(ctx, string(workDir), string(testPath), string(overlay))
+
+	return failingTestsError(ctx, mutation, output, err)
+}
+
+func failingTestsError(ctx context.Context, mutation m.Mutation, output string, err error) error {
 	if err == nil {
 		return nil
 	}
