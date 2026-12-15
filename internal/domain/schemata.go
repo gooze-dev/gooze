@@ -144,13 +144,17 @@ func indexMutation(pkgs map[string]*pkgSchemata, mut m.Mutation, gate *CoverageI
 	entry.byFile[filePath] = append(entry.byFile[filePath], mutantEdit{id: mut.ID, start: start, end: end, repl: repl})
 }
 
-// prepare lazily compiles the schemata test binary for mutation's package.
-func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation, timeout time.Duration) {
+func (c *schemataCache) entry(mutation m.Mutation) *pkgSchemata {
 	if c == nil || mutation.Source.Origin == nil || mutation.Source.Test == nil {
-		return
+		return nil
 	}
 
-	if entry := c.pkgs[packageDir(mutation)]; entry != nil {
+	return c.pkgs[packageDir(mutation)]
+}
+
+// prepare lazily compiles the schemata test binary for mutation's package.
+func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation, timeout time.Duration) {
+	if entry := c.entry(mutation); entry != nil {
 		entry.once.Do(func() {
 			buildCtx, cancel := ctx, func() {}
 			if timeout > 0 {
@@ -252,11 +256,7 @@ func rewritePackageFiles(entry *pkgSchemata, originals map[string][]byte, exclud
 // run executes mutation through its package's compiled schemata binary when
 // available; handled is false when the caller should fall back to ws.Run.
 func (c *schemataCache) run(ctx context.Context, mutation m.Mutation) (m.Result, bool) {
-	if c == nil || mutation.Source.Origin == nil || mutation.Source.Test == nil {
-		return nil, false
-	}
-
-	entry := c.pkgs[packageDir(mutation)]
+	entry := c.entry(mutation)
 	if entry == nil {
 		return nil, false
 	}
