@@ -404,10 +404,10 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 
 		mutA1 := mk("a1", "a.go", strings.Replace(string(origA), "+", "-", 1))
 		spill, err := pkg.FromSlice([]m.Mutation{
+			mk("d1", "d.go", strings.Replace(string(origD), "+", "-", 1)),
 			mutA1,
 			mk("badb", "b.go", "package !!!"),
 			mk("constc", "c.go", "package pa\n\nconst onlyConst = 0\n"),
-			mk("d1", "d.go", strings.Replace(string(origD), "+", "-", 1)),
 			mk("e1", "e.go", strings.Replace(string(origE), "+", "-", 1)),
 		})
 		require.NoError(t, err)
