@@ -2,11 +2,13 @@ package adapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -139,6 +141,23 @@ func (a *LocalTestRunnerAdapter) runGoCmd(cmd *exec.Cmd) (string, error) {
 	cmd.Env = append(append(os.Environ(), "GOTMPDIR="+buildTmp, "TMPDIR="+testTmp), a.env...)
 
 	return a.runCommand(cmd, []string{buildTmp, testTmp})
+}
+
+// compileTestBinary compiles the test binary for testFile's package into dir
+// using `go test -c` with extraFlags and the adapter's configured flags.
+func (a *LocalTestRunnerAdapter) compileTestBinary(ctx context.Context, workDir, testFile, dir string, extraFlags ...string) (string, string, error) {
+	binPath := filepath.Join(dir, schemataBinaryName(runtime.GOOS))
+	args := append(append([]string{"test", "-c", "-vet=off", "-o", binPath}, extraFlags...), a.flags...)
+	args = append(args, packageArg(workDir, testFile))
+
+	output, compileErr := a.runGoCmd(newCommand(ctx, workDir, "go", args...))
+	_, statErr := os.Stat(binPath)
+
+	if err := errors.Join(compileErr, statErr); err != nil {
+		return "", output, err
+	}
+
+	return binPath, output, nil
 }
 
 // runTestBinary executes a precompiled test binary in pkgDir with an isolated
