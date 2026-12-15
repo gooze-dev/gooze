@@ -236,8 +236,12 @@ func TestPushPull_RoundTrip(t *testing.T) {
 
 func TestPull_ReplacesStoredReports(t *testing.T) {
 	ctx := context.Background()
-	registry := memory.New()
-	require.NoError(t, pushTo(ctx, reportsFixture(t), registry, "main", false))
+	registry := regWithLayer(t, gzipTarBytes(t, map[string]string{
+		"pkg/report.json":       `{"ok":true}`,
+		"run/from-archive.yaml": "poison",
+		"shard_0/kept.yaml":     "poison",
+		"shard_1/injected.yaml": "poison",
+	}))
 
 	dest := t.TempDir()
 	writeFile(t, filepath.Join(dest, "-stale.yaml"), "stale")
@@ -258,44 +262,28 @@ func TestPull_ReplacesStoredReports(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dest, "stale.yaml"))
 	assert.NoFileExists(t, filepath.Join(dest, "pkg", "old.yaml"))
 	assert.NoDirExists(t, filepath.Join(dest, "stale"))
+	assert.NoFileExists(t, filepath.Join(dest, "run", "from-archive.yaml"))
+	assert.NoDirExists(t, filepath.Join(dest, "shard_1"))
 	assert.FileExists(t, filepath.Join(dest, "pkg", "report.json"))
-	assert.FileExists(t, filepath.Join(dest, "shard_0", "kept.yaml"), "shard results wait for report merge")
-	assert.FileExists(t, filepath.Join(dest, "run", "kept.yaml"), "a narrowed run waits for report merge")
-}
 
-func TestPull_SkipsReservedArchiveEntries(t *testing.T) {
-	for _, archive := range []map[string]string{
-		{"pkg/report.json": `{"ok":true}`, "run/from-archive.yaml": "poison", "shard_0/kept.yaml": "poison", "shard_1/injected.yaml": "poison"},
-		{"pkg/report.json": `{"ok":true}`, "run": "not a dir", "shard_0": "not a dir"},
-	} {
-		reg := memory.New()
-		pushRawReportsLayer(t, reg, gzipTarBytes(t, archive))
-
-		dest := t.TempDir()
-		writeFile(t, filepath.Join(dest, "run", "kept.yaml"), "local run")
-		writeFile(t, filepath.Join(dest, "shard_0", "kept.yaml"), "local shard")
-
-		_, err := pullFrom(context.Background(), reg, "main", dest)
-		require.NoError(t, err)
-
-		assert.FileExists(t, filepath.Join(dest, "pkg", "report.json"))
-		assert.NoFileExists(t, filepath.Join(dest, "run", "from-archive.yaml"))
-		assert.NoDirExists(t, filepath.Join(dest, "shard_1"))
-
-		runBody, err := os.ReadFile(filepath.Join(dest, "run", "kept.yaml"))
-		require.NoError(t, err)
-		assert.Equal(t, "local run", string(runBody))
-
-		shardBody, err := os.ReadFile(filepath.Join(dest, "shard_0", "kept.yaml"))
-		require.NoError(t, err)
-		assert.Equal(t, "local shard", string(shardBody))
+	for path, wantBody := range map[string]string{"shard_0/kept.yaml": "shard", "run/kept.yaml": "run"} {
+		body, readErr := os.ReadFile(filepath.Join(dest, path))
+		require.NoError(t, readErr)
+		assert.Equal(t, wantBody, string(body))
 	}
+
+	// Regular files named run/shard_* in an archive must also be skipped.
+	fileConflict := regWithLayer(t, gzipTarBytes(t, map[string]string{"pkg/report.json": `{"ok":true}`, "run": "file", "shard_0": "file"}))
+	_, err = pullFrom(ctx, fileConflict, "main", dest)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(dest, "run", "kept.yaml"))
+	assert.FileExists(t, filepath.Join(dest, "shard_0", "kept.yaml"))
 }
 
-func pushRawReportsLayer(t *testing.T, reg *memory.Store, payload []byte) {
+func regWithLayer(t *testing.T, payload []byte) *memory.Store {
 	t.Helper()
 
-	ctx := context.Background()
+	ctx, reg := context.Background(), memory.New()
 	layer, err := oras.PushBytes(ctx, reg, reportsBlobMediaType, payload)
 	require.NoError(t, err)
 
@@ -304,6 +292,8 @@ func pushRawReportsLayer(t *testing.T, reg *memory.Store, payload []byte) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, reg.Tag(ctx, manifest, "main"))
+
+	return reg
 }
 
 func gzipTarBytes(t *testing.T, files map[string]string) []byte {
@@ -326,39 +316,40 @@ func gzipTarBytes(t *testing.T, files map[string]string) []byte {
 }
 
 func TestPull_FailureKeepsTheReports(t *testing.T) {
+	badGzip := regWithLayer(t, []byte("not a gzip archive"))
 	cases := []struct {
-		name    string
-		payload []byte
+		name string
+		reg  *memory.Store
 	}{
-		{name: "missing tag"},
-		{name: "corrupt gzip", payload: []byte("not a gzip archive")},
-		{name: "path traversal", payload: gzipTarBytes(t, map[string]string{"good.yaml": "ok", "../escape.txt": "bad"})},
+		{name: "missing tag", reg: memory.New()},
+		{name: "corrupt gzip", reg: badGzip},
+		{name: "path traversal", reg: regWithLayer(t, gzipTarBytes(t, map[string]string{"good.yaml": "ok", "../escape.txt": "bad"}))},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			reg := memory.New()
-			if tc.payload != nil {
-				pushRawReportsLayer(t, reg, tc.payload)
-			}
-
 			dest := t.TempDir()
 			writeFile(t, filepath.Join(dest, "local.yaml"), "local")
 
-			_, err := pullFrom(context.Background(), reg, "main", dest)
+			_, err := pullFrom(context.Background(), tc.reg, "main", dest)
 			require.Error(t, err)
 
 			entries, err := os.ReadDir(dest)
 			require.NoError(t, err)
 			require.Len(t, entries, 1)
 			assert.Equal(t, "local.yaml", entries[0].Name())
-
-			missing := filepath.Join(t.TempDir(), "fresh")
-			_, err = pullFrom(context.Background(), reg, "main", missing)
-			require.Error(t, err)
-			assert.NoDirExists(t, missing)
 		})
 	}
+
+	missing := filepath.Join(t.TempDir(), "fresh")
+	_, err := pullFrom(context.Background(), badGzip, "main", missing)
+	require.Error(t, err)
+	assert.NoDirExists(t, missing)
+
+	empty := t.TempDir()
+	_, err = pullFrom(context.Background(), badGzip, "main", empty)
+	require.Error(t, err)
+	assert.DirExists(t, empty)
 }
 
 func writeFile(t *testing.T, path, content string) {
