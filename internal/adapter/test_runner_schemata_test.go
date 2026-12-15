@@ -21,7 +21,7 @@ func TestLocalTestRunnerAdapter_SchemataCompileAndRun(t *testing.T) {
 
 	write("go.mod", "module calc\n\ngo 1.26\n")
 	source := write("calc.go", "package calc\n\nfunc Add(a, b int) int { return a + b }\n")
-	write("calc_test.go", "package calc\nimport (\n\"os\"\n\"testing\"\n)\nfunc TestAdd(t *testing.T) { if Add(2, 3) != 5 { t.Fatal(\"sum\") } }\nfunc TestAddAgain(t *testing.T) { if Add(1, 2) != 3 { t.Fatal(\"sum2\") } }\nfunc TestOther(t *testing.T) { if got := os.Getenv(\"GOOZE_TEST_ENV\"); got != \"from-build-env\" { t.Fatalf(\"env=%q\", got) } }\n")
+	write("calc_test.go", "package calc\nimport (\n\"os\"\n\"testing\"\n)\nfunc TestAdd(t *testing.T) { if os.Getenv(\"GOOZE_FAIL_ALL\") == \"1\" || Add(2, 3) != 5 { t.Fatal(\"sum\") } }\nfunc TestAddAgain(t *testing.T) { if os.Getenv(\"GOOZE_FAIL_ALL\") == \"1\" || Add(1, 2) != 3 { t.Fatal(\"sum2\") } }\nfunc TestOther(t *testing.T) { if got := os.Getenv(\"GOOZE_TEST_ENV\"); got != \"from-build-env\" { t.Fatalf(\"env=%q\", got) } }\n")
 
 	rewritten := []byte("package calc\nfunc Add(a, b int) int {\nswitch __goozeActiveMutant {\ncase \"m-sub\":\nreturn a - b\ndefault:\nreturn a + b\n}\n}\n")
 
@@ -42,6 +42,13 @@ func TestLocalTestRunnerAdapter_SchemataCompileAndRun(t *testing.T) {
 	out, err = compiled.Run(context.Background(), "m-sub", []string{"TestOther"})
 	require.NoError(t, err, "selected run: %s", out)
 
+	// Baseline run (mutantID == "") disables -test.failfast so every failing test is reported.
+	runner.SetBuildEnv([]string{"GOOZE_TEST_ENV=from-build-env", "GOOZE_FAIL_ALL=1"})
+	out, err = compiled.Run(context.Background(), "", nil)
+	require.Error(t, err)
+	assert.Contains(t, out, "--- FAIL: TestAdd")
+	assert.Contains(t, out, "--- FAIL: TestAddAgain")
+
 	runner.SkipTests(".", []string{"TestAdd", "TestAddAgain"})
 	out, err = compiled.Run(context.Background(), "m-sub", nil)
 	require.NoError(t, err, "skipped run: %s", out)
@@ -50,17 +57,6 @@ func TestLocalTestRunnerAdapter_SchemataCompileAndRun(t *testing.T) {
 	require.NoError(t, compiled.Close())
 	_, statErr := os.Stat(tmpDir)
 	assert.ErrorIs(t, statErr, os.ErrNotExist)
-
-	// Baseline run (mutantID == "") disables -test.failfast so every failing test is reported.
-	write("calc_test.go", "package calc\nimport \"testing\"\nfunc TestFailA(t *testing.T) { t.Fatal(\"a\") }\nfunc TestFailB(t *testing.T) { t.Fatal(\"b\") }\n")
-	failingCompiled, out, err := runner.CompilePackage(context.Background(), root, root, "calc", map[string][]byte{source: rewritten})
-	require.NoError(t, err, "compile output: %s", out)
-	defer failingCompiled.Close()
-
-	out, err = failingCompiled.Run(context.Background(), "", nil)
-	require.Error(t, err)
-	assert.Contains(t, out, "--- FAIL: TestFailA")
-	assert.Contains(t, out, "--- FAIL: TestFailB")
 
 	// Compile failure cleans up temp dir and returns error.
 	badPkg, _, err := runner.CompilePackage(context.Background(), root, root, "calc", map[string][]byte{source: []byte("package calc\nfunc Broken(")})
