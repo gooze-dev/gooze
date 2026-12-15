@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	pkg "gooze.dev/pkg/gooze/pkg"
@@ -43,6 +44,10 @@ type CompiledPackage interface {
 // overlay sources.
 type SchemataTestRunner interface {
 	CompilePackage(ctx context.Context, workDir, pkgDir, pkgName string, files map[string][]byte) (CompiledPackage, string, error)
+}
+
+type schemataRunnerProvider interface {
+	schemataRunner() SchemataTestRunner
 }
 
 type mutantEdit struct {
@@ -217,9 +222,14 @@ type pkgSchemata struct {
 	originals map[string][]byte
 }
 
-func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSAdapter, testCmd TestCommand, mutations pkg.FileSpill[m.Mutation], gate *CoverageIndex) *schemataCache {
-	runner, ok := testCmd.(SchemataTestRunner)
+func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSAdapter, orch Orchestrator, mutations pkg.FileSpill[m.Mutation], gate *CoverageIndex) *schemataCache {
+	provider, ok := orch.(schemataRunnerProvider)
 	if workspace == WorkspaceDeepCopy || !ok {
+		return nil
+	}
+
+	runner := provider.schemataRunner()
+	if runner == nil {
 		return nil
 	}
 
@@ -266,13 +276,22 @@ func indexMutation(ctx context.Context, fs SourceFSAdapter, pkgs map[string]*pkg
 }
 
 // prepare lazily compiles the schemata test binary for mutation's package.
-func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation) {
+func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation, timeout time.Duration) {
 	if c == nil || mutation.Source.Origin == nil || mutation.Source.Test == nil {
 		return
 	}
 
 	if entry := c.pkgs[packageDir(mutation)]; entry != nil {
-		entry.once.Do(func() { c.buildPackage(ctx, mutation, entry) })
+		entry.once.Do(func() {
+			buildCtx, cancel := ctx, func() {}
+			if timeout > 0 {
+				buildCtx, cancel = context.WithTimeout(ctx, timeout)
+			}
+
+			defer cancel()
+
+			c.buildPackage(buildCtx, mutation, entry)
+		})
 	}
 }
 
@@ -396,6 +415,10 @@ func (c *schemataCache) Close() {
 type schemataWorkspace struct {
 	Workspace
 	schemata *schemataCache
+}
+
+func (c *schemataCache) wrap(ws Workspace) *schemataWorkspace {
+	return &schemataWorkspace{Workspace: ws, schemata: c}
 }
 
 func (w *schemataWorkspace) Run(ctx context.Context, mutation m.Mutation) (m.Result, error) {

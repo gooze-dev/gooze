@@ -436,11 +436,11 @@ func (w *workflow) testMutations(ctx context.Context, args TestArgs, sel Selecti
 
 	checks := newTestChecks(args.baselinePolicy(), args.TestSelection, args.Workspace).withDiffCoverage(args.mapsDiffCoverage())
 
-	checks.schemata = newSchemataCache(ctx, args.Workspace, w.sources, w.testCommand, run.mutations, gate)
-	defer checks.schemata.Close()
+	schemata := newSchemataCache(ctx, args.Workspace, w.sources, w.orchestrator, run.mutations, gate)
+	defer schemata.Close()
 
 	testing := time.Now()
-	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, mutantLimits{timeout: args.MutationTimeout, retries: args.TimeoutRetries}, args.Workspace, watch, checks)
+	reports, collected, err := w.testReports(runCtx, run.mutations, gate, sel, args.Threads, mutantLimits{timeout: args.MutationTimeout, retries: args.TimeoutRetries}, args.Workspace, watch, checks, schemata)
 
 	if reports == nil {
 		slog.Error("Failed to run mutation tests", "error", err)
@@ -1466,7 +1466,7 @@ func (w *workflow) testReports(
 	limits mutantLimits,
 	workspace WorkspaceMode,
 	watch *failFastWatch,
-	checks *testChecks,
+	checks *testChecks, schemata *schemataCache,
 ) (pkg.FileSpill[m.Report], *collectorResult, error) {
 	reports, err := newReportSpill()
 	if err != nil {
@@ -1494,7 +1494,7 @@ func (w *workflow) testReports(
 	group.Go(w.dispatchMutations(dispatchCtx, mutations, gate, watch, queues, results))
 
 	for threadID := range effectiveThreads {
-		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, limits, workspace, checks, watch, results))
+		group.Go(w.consumeMutations(ctx, queues[threadID], threadID, limits, workspace, checks, schemata, watch, results))
 	}
 
 	runErr := group.Wait()
@@ -1731,6 +1731,7 @@ func (w *workflow) consumeMutations(
 	limits mutantLimits,
 	workspace WorkspaceMode,
 	checks *testChecks,
+	schemata *schemataCache,
 	watch *failFastWatch,
 	results chan<- mutationOutcome,
 ) func() error {
@@ -1738,12 +1739,14 @@ func (w *workflow) consumeMutations(
 		ws := w.orchestrator.NewWorkspace(workspace)
 		defer ws.Close(ctx)
 
+		runWS := schemata.wrap(ws)
+
 		for mutation := range queue {
 			if ctx.Err() != nil || watch.skips(mutation.Source.Key()) {
 				continue
 			}
 
-			outcome := w.runMutation(ctx, ws, checks, mutation, threadID, limits)
+			outcome := w.runMutation(ctx, runWS, checks, mutation, threadID, limits)
 			// Recorded before the next mutation, so a stop starts no other test.
 			if outcome.result != nil {
 				watch.record(outcome.mutation, outcome.result)
@@ -1764,13 +1767,13 @@ func (w *workflow) consumeMutations(
 // mutation was queued.
 func (w *workflow) runMutation(
 	ctx context.Context,
-	ws Workspace,
+	ws *schemataWorkspace,
 	checks *testChecks,
 	mutation m.Mutation,
 	threadID int,
 	limits mutantLimits,
 ) mutationOutcome {
-	if err := w.checkTests(ctx, checks, ws, mutation, limits.timeout); err != nil {
+	if err := w.checkTests(ctx, checks, ws.Workspace, mutation, limits.timeout); err != nil {
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, err: err}
@@ -1778,19 +1781,19 @@ func (w *workflow) runMutation(
 
 	limits.timeout = checks.mutantTimeout(packageDir(mutation), limits.timeout)
 
-	ctx, covered := checks.selectTests(ctx, ws, mutation)
+	ctx, covered := checks.selectTests(ctx, ws.Workspace, mutation)
 	if !covered {
 		mutation.MutatedCode = nil
 
 		return mutationOutcome{mutation: mutation, result: resultForStatus(mutation, rpt.NotCovered)}
 	}
 
-	checks.schemata.prepare(ctx, mutation)
+	ws.schemata.prepare(ctx, mutation, limits.timeout)
 
 	w.progress.DisplayStartingTestInfo(ctx, mutation, threadID)
 
 	started := time.Now()
-	result, retried, err := runRetrying(ctx, &schemataWorkspace{Workspace: ws, schemata: checks.schemata}, mutation, limits)
+	result, retried, err := runRetrying(ctx, ws, mutation, limits)
 	elapsed := time.Since(started)
 
 	mutation.MutatedCode = nil

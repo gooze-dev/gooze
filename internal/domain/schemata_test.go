@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,13 +187,15 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	defer spill.Close()
 
-	assert.Nil(t, newSchemataCache(ctx, WorkspaceDeepCopy, fs, runner, spill, gate))
+	orch := NewOrchestrator(fs, runner)
+	assert.Nil(t, newSchemataCache(ctx, WorkspaceDeepCopy, fs, orch, spill, gate))
 	assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, nil, spill, gate))
-	assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, &plainTestCommand{}, spill, gate))
-	assert.NotNil(t, newSchemataCache(ctx, "", fs, runner, spill, gate))
+	assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, plainOrchestrator{}, spill, gate))
+	assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, nil), spill, gate))
+	assert.NotNil(t, newSchemataCache(ctx, "", fs, orch, spill, gate))
 	fs.reads = map[string]int{}
 
-	cache := newSchemataCache(ctx, WorkspaceOverlay, fs, runner, spill, gate)
+	cache := newSchemataCache(ctx, WorkspaceOverlay, fs, orch, spill, gate)
 	require.NotNil(t, cache)
 	assert.Equal(t, 1, fs.reads[srcPath])
 	assert.Equal(t, 0, fs.reads[filepath.Join(root, "notest", "a.go")])
@@ -204,16 +207,17 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	_, handled := cache.run(ctx, mut1)
 	assert.False(t, handled)
 	// prepare ignores mutations missing Test or Origin without compiling.
-	cache.prepare(ctx, m.Mutation{ID: "m1", Source: rpt.Source{Origin: source.Origin}})
+	cache.prepare(ctx, m.Mutation{ID: "m1", Source: rpt.Source{Origin: source.Origin}}, 0)
 	assert.Equal(t, 0, runner.compileCalls)
 
-	cache.prepare(ctx, mut1)
+	cache.prepare(ctx, mut1, time.Nanosecond)
 	assert.Equal(t, 3, runner.compileCalls)
+	assert.True(t, runner.lastHasDeadline)
 	assert.Equal(t, schemataReady, entry.state)
 
 	// Nil/missing-source guards.
 	var nilCache *schemataCache
-	nilCache.prepare(ctx, mut1)
+	nilCache.prepare(ctx, mut1, 0)
 	nilCache.Close()
 	_, handled = nilCache.run(ctx, mut1)
 	assert.False(t, handled)
@@ -225,7 +229,7 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.False(t, handled)
 
 	fallback := &stubFallbackWorkspace{}
-	ws := &schemataWorkspace{Workspace: fallback, schemata: cache}
+	ws := cache.wrap(fallback)
 
 	res1, err := ws.Run(ctx, mut1)
 	require.NoError(t, err)
@@ -350,10 +354,11 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 
 			fs := &stubSchemataFS{root: m.Path(root), rootErr: tc.rootErr, reads: map[string]int{}}
 			runner := &fakeSchemataRunner{compileErr: tc.compileErr}
-			cache := newSchemataCache(ctx, WorkspaceOverlay, fs, runner, spill, nil)
-			cache.prepare(ctx, muts[0])
+			cache := newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, runner), spill, nil)
+			cache.prepare(ctx, muts[0], 0)
 
 			assert.Equal(t, tc.wantCalls, runner.compileCalls)
+			assert.False(t, runner.lastHasDeadline)
 			assert.Equal(t, schemataClosed, cache.pkgs[pkgDir].state)
 			_, handled := cache.run(ctx, muts[0])
 			assert.False(t, handled)
@@ -387,7 +392,8 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		require.NoError(t, badSpill.Close())
 		fs := &stubSchemataFS{root: m.Path(root), reads: map[string]int{}}
 		runner := &fakeSchemataRunner{}
-		assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, runner, badSpill, nil))
+		orch := NewOrchestrator(fs, runner)
+		assert.Nil(t, newSchemataCache(ctx, WorkspaceOverlay, fs, orch, badSpill, nil))
 
 		mutA1 := mk("a1", "a.go", strings.Replace(string(origA), "+", "-", 1))
 		spill, err := pkg.FromSlice([]m.Mutation{
@@ -399,9 +405,10 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		require.NoError(t, err)
 		defer spill.Close()
 
-		c := newSchemataCache(ctx, WorkspaceOverlay, fs, runner, spill, nil)
-		c.prepare(ctx, mutA1)
+		c := newSchemataCache(ctx, WorkspaceOverlay, fs, orch, spill, nil)
+		c.prepare(ctx, mutA1, -time.Second)
 		assert.Equal(t, 1, runner.compileCalls)
+		assert.False(t, runner.lastHasDeadline)
 		assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, "b.go"))
 		assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, "c.go"))
 		assert.True(t, c.pkgs[pkgDir].included["a1"])
@@ -410,12 +417,7 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 	})
 }
 
-type plainTestCommand struct{}
-
-func (*plainTestCommand) SetTestFlags([]string)      {}
-func (*plainTestCommand) SetMemoryLimit(int64)       {}
-func (*plainTestCommand) SetDiskLimit(int64)         {}
-func (*plainTestCommand) SkipTests(string, []string) {}
+type plainOrchestrator struct{ Orchestrator }
 
 type stubFallbackWorkspace struct{ calls int }
 
@@ -443,20 +445,22 @@ func (f *stubSchemataFS) FindProjectRoot(_ context.Context, _ m.Path) (m.Path, e
 }
 
 type fakeSchemataRunner struct {
-	plainTestCommand
-	badByAttempt []string
-	compileErr   error
-	compileCalls int
-	closeCalls   int
-	lastFiles    map[string][]byte
-	runResults   map[string]struct {
+	TestRunnerAdapter
+	badByAttempt    []string
+	compileErr      error
+	compileCalls    int
+	closeCalls      int
+	lastHasDeadline bool
+	lastFiles       map[string][]byte
+	runResults      map[string]struct {
 		out string
 		err error
 	}
 }
 
-func (r *fakeSchemataRunner) CompilePackage(_ context.Context, _, _, _ string, files map[string][]byte) (CompiledPackage, string, error) {
+func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string, files map[string][]byte) (CompiledPackage, string, error) {
 	r.compileCalls++
+	_, r.lastHasDeadline = ctx.Deadline()
 	r.lastFiles = files
 	if r.compileCalls > 10 {
 		panic("unexpected retry loop in CompilePackage")
