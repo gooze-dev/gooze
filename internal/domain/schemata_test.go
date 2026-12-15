@@ -24,7 +24,7 @@ import (
 func TestBuildFileSchemata(t *testing.T) {
 	original := []byte("//go:build !ignore_me\n\npackage sample\n" +
 		"func Before() int { return 0 }\n" +
-		"func Add(a, b int) int {x := a + b\n\t// pad so edit offset exceeds innerStart\n\treturn x + b\n}\n" +
+		"func Add(a, b int) int {x := a + b\n\t// pad so edit offset exceeds 2*innerStart, making edit.start-innerStart differ from edit.start%innerStart\n\treturn x + b\n}\n" +
 		"func Pad() int { return 999 }\n" +
 		"func Single(x int) int { return x + 1}\n" +
 		"const pkgConst = 1\n" +
