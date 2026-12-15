@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,40 +33,44 @@ func reapStrays(procDir string) {
 	var unused uintptr
 
 	session, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, 0, unused, unused)
-	own := []byte(strconv.Itoa(int(session)))
 
-	reap := func(pid int, fields [][]byte) {
-		if !bytes.Equal(fields[sessionField], own) {
+	for _, name := range candidatePIDs(procDir) {
+		pid, err := strconv.Atoi(name)
+		if err != nil {
+			continue
+		}
+
+		sid, _, errno := syscall.RawSyscall(syscall.SYS_GETSID, uintptr(pid), unused, unused)
+		if errno == 0 && sid != session {
 			_, _ = syscall.Wait4(pid, nil, syscall.WNOHANG, nil)
 		}
 	}
-
-	if children, ok := childPIDs(procDir); ok {
-		for _, pid := range children {
-			visitProcess(procDir, pid, reap)
-		}
-
-		return
-	}
-
-	eachProcess(procDir, reap)
 }
 
-// childPIDs returns the direct child PIDs listed under procDir/self/task/*/children.
-// It returns false if the kernel lacks CONFIG_PROC_CHILDREN or procDir has no
-// self/task tree, so callers fall back to scanning all of procDir.
+// candidatePIDs returns direct child PIDs from procDir/self/task/*/children,
+// falling back to all entries in procDir when CONFIG_PROC_CHILDREN is unavailable.
+func candidatePIDs(procDir string) []string {
+	if pids, ok := childPIDs(procDir); ok {
+		return pids
+	}
+
+	names, _ := dirNames(procDir)
+
+	return names
+}
+
 func childPIDs(procDir string) ([]string, bool) {
 	taskDir := filepath.Join(procDir, "self", "task")
 
-	entries, err := os.ReadDir(taskDir)
-	if err != nil {
+	tids, err := dirNames(taskDir)
+	if err != nil || len(tids) == 0 {
 		return nil, false
 	}
 
 	var pids []string
 
-	for _, entry := range entries {
-		data, readErr := os.ReadFile(filepath.Join(taskDir, entry.Name(), "children")) //nolint:gosec // procDir/self/task/<tid>/children.
+	for _, tid := range tids {
+		data, readErr := os.ReadFile(filepath.Join(taskDir, tid, "children")) //nolint:gosec // procDir/self/task/<tid>/children.
 		if readErr != nil {
 			return nil, false
 		}
