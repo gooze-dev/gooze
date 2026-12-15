@@ -12,14 +12,22 @@ import (
 	m "gooze.dev/pkg/gooze/internal/model"
 )
 
+// tuiState tracks the lifecycle of the Bubble Tea program inside TUI.
+type tuiState int
+
+const (
+	tuiIdle    tuiState = iota // not started yet
+	tuiRunning                 // program started; program and done are non-nil
+	tuiClosed                  // closed; cannot send or restart
+)
+
 // TUI implements UI using Bubble Tea for interactive display.
 type TUI struct {
 	output  io.Writer
 	program *tea.Program
 	mu      sync.Mutex
-	started bool
+	state   tuiState
 	done    chan struct{}
-	closed  bool
 	notice  *domain.UpdateNotice // shown once the program starts, if set
 	// options come after the program's own; tests use them to run it
 	// without a terminal.
@@ -68,70 +76,65 @@ func (t *TUI) startWithModel(model tea.Model) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if t.started {
+	// Equivalent: tuiIdle is the lowest state, so > is !=.
+	if t.state != tuiIdle { //gooze:ignore comparison(>) reason=equivalent
 		return nil
 	}
 
 	// Use alt screen to hide the command line
 	options := append([]tea.ProgramOption{tea.WithOutput(t.output), tea.WithAltScreen(), tea.WithMouseCellMotion()}, t.options...)
-	t.program = tea.NewProgram(model, options...)
+	program := tea.NewProgram(model, options...)
+	t.program = program
 	t.done = make(chan struct{})
-	t.started = true
+	t.state = tuiRunning
 
 	go func() {
-		_, _ = t.program.Run()
+		_, _ = program.Run()
+
 		close(t.done)
 	}()
 
 	if t.notice != nil {
-		program, msg := t.program, updateNoticeMsg{latest: t.notice.Latest}
+		msg := updateNoticeMsg{latest: t.notice.Latest}
 		go program.Send(msg)
 	}
 
 	return nil
 }
 
-// Close finalizes the UI.
-func (t *TUI) Close(ctx context.Context) {
+// Close finalizes the UI, even if ctx is already canceled.
+func (t *TUI) Close(_ context.Context) {
 	t.mu.Lock()
 
-	if !t.started || t.program == nil || t.closed {
+	if t.state != tuiRunning {
 		t.mu.Unlock()
 		return
 	}
 
-	if err := ctx.Err(); err != nil {
-		t.mu.Unlock()
-		return
-	}
-
-	t.closed = true
+	t.state = tuiClosed
 	program := t.program
 	done := t.done
+	t.program = nil
 	t.mu.Unlock()
 
 	program.Send(tea.Quit())
 	<-done
 }
 
-// Wait blocks until the UI is closed by the user.
+// Wait blocks until the UI is closed by the user or ctx is canceled.
 func (t *TUI) Wait(ctx context.Context) {
 	t.mu.Lock()
-
-	if !t.started || t.program == nil {
-		t.mu.Unlock()
-		return
-	}
-
 	done := t.done
 	t.mu.Unlock()
+
+	if done == nil {
+		return
+	}
 
 	select {
 	case <-done:
 	case <-ctx.Done():
 	}
-
-	<-done
 }
 
 // DisplayEstimation prints the estimation results or error.
@@ -139,8 +142,6 @@ func (t *TUI) DisplayEstimation(ctx context.Context, estimation domain.Estimatio
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	t.ensureStarted(ctx)
 
 	if err != nil {
 		t.send(estimationMsg{err: err})
@@ -170,7 +171,6 @@ func (t *TUI) DisplayConcurrencyInfo(ctx context.Context, threads int, shardInde
 		return
 	}
 
-	t.ensureStarted(ctx)
 	t.send(concurrencyMsg{threads: threads, shardIndex: shardIndex, shards: count})
 }
 
@@ -180,7 +180,6 @@ func (t *TUI) DisplayUpcomingTestsInfo(ctx context.Context, i int) {
 		return
 	}
 
-	t.ensureStarted(ctx)
 	t.send(upcomingMsg{count: i})
 }
 
@@ -194,8 +193,6 @@ func (t *TUI) DisplayStartingTestInfo(ctx context.Context, currentMutation m.Mut
 	if err := ctx.Err(); err != nil {
 		return
 	}
-
-	t.ensureStarted(ctx)
 
 	path := ""
 	fileHash := ""
@@ -219,8 +216,6 @@ func (t *TUI) DisplayCompletedTestInfo(ctx context.Context, currentMutation m.Mu
 	if err := ctx.Err(); err != nil {
 		return
 	}
-
-	t.ensureStarted(ctx)
 
 	status := "unknown"
 	if results, ok := mutationResult[currentMutation.Type]; ok && len(results) > 0 {
@@ -251,7 +246,6 @@ func (t *TUI) DisplayMutationScore(ctx context.Context, score domain.MutationSco
 		return
 	}
 
-	t.ensureStarted(ctx)
 	t.send(mutationScoreMsg{score: score})
 }
 
@@ -281,22 +275,20 @@ func (t *TUI) DisplayUpdateNotice(ctx context.Context, notice domain.UpdateNotic
 
 	t.mu.Lock()
 	t.notice = &notice
+	program := t.program
 	t.mu.Unlock()
 
-	t.send(updateNoticeMsg{latest: notice.Latest})
-}
-
-func (t *TUI) ensureStarted(ctx context.Context) {
-	_ = t.Start(ctx)
+	if program != nil {
+		program.Send(updateNoticeMsg{latest: notice.Latest})
+	}
 }
 
 func (t *TUI) send(msg tea.Msg) {
 	t.mu.Lock()
 	program := t.program
-	started := t.started
 	t.mu.Unlock()
 
-	if !started || program == nil {
+	if program == nil {
 		return
 	}
 
