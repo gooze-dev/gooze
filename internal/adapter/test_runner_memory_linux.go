@@ -103,20 +103,24 @@ func eachProcess(procDir string, visit func(pid int, fields [][]byte)) {
 	names, _ := dir.Readdirnames(0)
 
 	for _, name := range names {
-		pid, err := strconv.Atoi(name)
-		if err != nil {
-			continue
-		}
+		visitProcess(procDir, name, visit)
+	}
+}
 
-		stat, err := os.ReadFile(filepath.Join(procDir, name, "stat")) //nolint:gosec // as procDir.
-		if err != nil {
-			continue
-		}
+func visitProcess(procDir, name string, visit func(pid int, fields [][]byte)) {
+	pid, err := strconv.Atoi(name)
+	if err != nil {
+		return
+	}
 
-		fields := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
-		if len(fields) > rssField {
-			visit(pid, fields)
-		}
+	stat, err := os.ReadFile(filepath.Join(procDir, name, "stat")) //nolint:gosec // as procDir.
+	if err != nil {
+		return
+	}
+
+	fields := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
+	if len(fields) > rssField {
+		visit(pid, fields)
 	}
 }
 
