@@ -121,12 +121,12 @@ func TestDiffRangeAndOffendingMutants(t *testing.T) {
 }
 
 func TestSchemataCache_Lifecycle(t *testing.T) {
-	ctx, root := context.Background(), t.TempDir()
+	ctx := context.Background()
 	orig := []byte("package calc\n\nfunc Add(a, b int) int { return a + b }\n")
-	writeFiles(t, root, map[string][]byte{"calc/calc.go": orig, "one/a.go": []byte("y")})
+	fs := newStubFS("/repo", map[string][]byte{"calc/calc.go": orig, "one/a.go": []byte("y")})
 
-	calcDir := filepath.Join(root, "calc")
-	srcPath, onePath := filepath.Join(calcDir, "calc.go"), filepath.Join(root, "one", "a.go")
+	calcDir := filepath.Join("/repo", "calc")
+	srcPath, onePath := filepath.Join(calcDir, "calc.go"), filepath.Join("/repo", "one", "a.go")
 	mut1 := testMut(calcDir, "calc", "m1", "calc.go", subPlus(orig, "-"))
 	mut2 := testMut(calcDir, "calc", "m2", "calc.go", subPlus(orig, "*"))
 	mut3 := testMut(calcDir, "calc", "m3", "calc.go", subPlus(orig, "/"))
@@ -135,7 +135,6 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	gate, err := ParseCoverage([]byte("mode: set\ncalc/calc.go:3.1,3.50 1 1\ncalc/calc.go:99.1,99.10 1 0\n"))
 	require.NoError(t, err)
 
-	fs := &stubSchemataFS{root: m.Path(root), reads: map[string]int{}}
 	runner := &fakeSchemataRunner{
 		badByAttempt: []string{"m3", "m4"},
 		runResults: map[string]fakeRun{
@@ -147,8 +146,8 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	spill, err := pkg.FromSlice([]m.Mutation{
 		mut1, mut2, mut3, mut4,
 		{ID: "m-eq", Source: source, Type: mgen.Arithmetic, Equivalent: &m.Equivalent{Rule: "eq"}, MutatedCode: mut1.MutatedCode},
-		{ID: "m-notest", Source: rpt.Source{Origin: &rpt.File{FullPath: filepath.Join(root, "notest", "a.go")}}, Type: mgen.Arithmetic, MutatedCode: mut1.MutatedCode},
-		{ID: "m-empty", Source: rpt.Source{Origin: &rpt.File{FullPath: filepath.Join(root, "empty", "a.go")}, Test: source.Test}, Type: mgen.Arithmetic},
+		{ID: "m-notest", Source: rpt.Source{Origin: &rpt.File{FullPath: filepath.Join("/repo", "notest", "a.go")}}, Type: mgen.Arithmetic, MutatedCode: mut1.MutatedCode},
+		{ID: "m-empty", Source: rpt.Source{Origin: &rpt.File{FullPath: filepath.Join("/repo", "empty", "a.go")}, Test: source.Test}, Type: mgen.Arithmetic},
 		{ID: "m-one", Source: rpt.Source{Origin: &rpt.File{FullPath: onePath}, Test: source.Test}, Type: mgen.Arithmetic, MutatedCode: []byte("x")},
 		{ID: "m-noorigin", Source: rpt.Source{Test: source.Test}, Type: mgen.Arithmetic, MutatedCode: mut1.MutatedCode},
 		{ID: "m-uncov", Source: source, Type: mgen.Arithmetic, Line: 99, MutatedCode: mut1.MutatedCode},
@@ -193,7 +192,7 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	for _, bad := range []rpt.Source{
 		{Test: source.Test},
 		{Origin: source.Origin},
-		{Origin: &rpt.File{FullPath: filepath.Join(root, "unknown", "x.go")}, Test: source.Test},
+		{Origin: &rpt.File{FullPath: filepath.Join("/repo", "unknown", "x.go")}, Test: source.Test},
 	} {
 		_, handled = cache.run(ctx, m.Mutation{ID: "m1", Source: bad})
 		assert.False(t, handled)
@@ -266,10 +265,7 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		{"unrelated compile failure", map[string][]byte{"a.go": origA}, [][3]string{{"a1", "a.go", aSub}, {"a2", "a.go", aMul}}, nil, errors.New("build failed"), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			pkgDir := filepath.Join(root, "p")
-			writeFiles(t, pkgDir, tc.files)
-
+			pkgDir := filepath.Join("/repo", "p")
 			muts := make([]m.Mutation, len(tc.muts))
 			for i, s := range tc.muts {
 				muts[i] = testMut(pkgDir, "p", s[0], s[1], s[2])
@@ -278,7 +274,8 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 			require.NoError(t, err)
 			defer spill.Close()
 
-			fs := &stubSchemataFS{root: m.Path(root), rootErr: tc.rootErr, reads: map[string]int{}}
+			fs := newStubFS(pkgDir, tc.files)
+			fs.rootErr = tc.rootErr
 			runner := &fakeSchemataRunner{compileErr: tc.compileErr}
 			cache := newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, runner), spill, nil)
 			cache.prepare(ctx, muts[0], 0)
@@ -297,15 +294,14 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 	}
 
 	t.Run("spill error and partial package files", func(t *testing.T) {
-		root := t.TempDir()
-		pkgDir := filepath.Join(root, "p")
+		pkgDir := filepath.Join("/repo", "p")
 		origD := []byte("package pa\n\nfunc D(x int) int { return x + 2 }\n")
 		origE := []byte("package pa\n\nfunc E(x int) int { return x + 3 }\n")
-		writeFiles(t, pkgDir, map[string][]byte{
+		fs := newStubFS(pkgDir, map[string][]byte{
 			"a.go": origA, "b.go": []byte("package ???"), "c.go": []byte("package pa\n\nconst onlyConst = 1\n"), "d.go": origD, "e.go": origE,
 		})
 
-		fs, runner := &stubSchemataFS{root: m.Path(root), reads: map[string]int{}}, &fakeSchemataRunner{}
+		runner := &fakeSchemataRunner{}
 		orch := NewOrchestrator(fs, runner)
 		mutA1 := testMut(pkgDir, "p", "a1", "a.go", aSub)
 
@@ -325,7 +321,7 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		defer spill.Close()
 
 		c := newSchemataCache(ctx, WorkspaceOverlay, fs, orch, spill, nil)
-		require.NoError(t, os.Remove(filepath.Join(pkgDir, "e.go")))
+		delete(fs.files, filepath.Join(pkgDir, "e.go"))
 		c.prepare(ctx, mutA1, -time.Second)
 		assert.Equal(t, 1, runner.compileCalls)
 		assert.False(t, runner.lastHasDeadline)
@@ -335,15 +331,6 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		assert.Equal(t, map[string]bool{"a1": true, "d1": true}, c.pkgs[pkgDir].included)
 		c.Close()
 	})
-}
-
-func writeFiles(t *testing.T, base string, files map[string][]byte) {
-	t.Helper()
-	for rel, data := range files {
-		p := filepath.Join(base, rel)
-		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
-		require.NoError(t, os.WriteFile(p, data, 0o600))
-	}
 }
 
 func subPlus(src []byte, op string) string { return strings.Replace(string(src), "+", op, 1) }
@@ -371,18 +358,30 @@ func (*stubFallbackWorkspace) Close(context.Context) {}
 
 type stubSchemataFS struct {
 	SourceFSAdapter
-	root    m.Path
-	rootErr error
+	files   map[string][]byte
 	reads   map[string]int
+	rootErr error
+}
+
+func newStubFS(base string, relFiles map[string][]byte) *stubSchemataFS {
+	files := make(map[string][]byte, len(relFiles))
+	for rel, data := range relFiles {
+		files[filepath.Join(base, filepath.FromSlash(rel))] = data
+	}
+	return &stubSchemataFS{files: files, reads: map[string]int{}}
 }
 
 func (f *stubSchemataFS) ReadFile(_ context.Context, path m.Path) ([]byte, error) {
 	f.reads[string(path)]++
-	return os.ReadFile(string(path))
+	data, ok := f.files[string(path)]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return data, nil
 }
 
 func (f *stubSchemataFS) FindProjectRoot(_ context.Context, _ m.Path) (m.Path, error) {
-	return f.root, f.rootErr
+	return "/repo", f.rootErr
 }
 
 type fakeRun struct {
