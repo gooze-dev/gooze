@@ -59,16 +59,12 @@ func TestTUI_StartWithModel_WaitAndClose(t *testing.T) {
 	}
 }
 
-func TestTUI_Send_And_EnsureStarted_NoPanic(t *testing.T) {
-	var buf bytes.Buffer
-	tui := NewTUI(&buf)
-
-	// send before start should be no-op
+func TestTUI_Send_IdleAndClosedNoPanic(t *testing.T) {
+	tui := NewTUI(&bytes.Buffer{})
 	tui.send(upcomingMsg{count: 1})
 
-	// ensureStarted should not re-start when already started
-	tui.started = true
-	tui.ensureStarted(context.Background())
+	tui.state = tuiClosed
+	tui.send(upcomingMsg{count: 1})
 }
 
 func TestTUI_DisplayCompletedTestInfo_WithDiff(t *testing.T) {
@@ -149,9 +145,19 @@ func TestTUI_MultipleClose(t *testing.T) {
 	ctx := context.Background()
 	tui.Close(ctx)
 	tui.Close(ctx) // Close again should be safe
+	if tui.state != tuiIdle {
+		t.Fatalf("Close changed idle state to %v", tui.state)
+	}
 
 	tui2 := NewTUI(&buf)
-	tui2.Wait(ctx) // Wait without start should be no-op
+	waitDone := make(chan struct{})
+	go func() {
+		tui2.Wait(ctx) // Wait without start should be no-op
+		close(waitDone)
+	}()
+	if !isDone(waitDone, time.Second) {
+		t.Fatal("Wait without start did not return")
+	}
 
 	tui3 := NewTUI(&buf)
 	tui3.Close(ctx) // Close without start should be no-op
@@ -160,9 +166,6 @@ func TestTUI_MultipleClose(t *testing.T) {
 func TestTUI_DisplayMethods_NoProgram(t *testing.T) {
 	var buf bytes.Buffer
 	tui := NewTUI(&buf)
-
-	// Avoid starting Bubble Tea program in tests
-	tui.started = true
 
 	ctx := context.Background()
 	if err := tui.DisplayEstimation(ctx, domain.Estimation{}, nil); err != nil {
@@ -234,14 +237,39 @@ func TestModels_UpdateNoticeMsg(t *testing.T) {
 }
 
 func TestTUI_DisplayUpdateNotice_BeforeStart(t *testing.T) {
-	tui := NewTUI(&bytes.Buffer{})
+	msgs := make(chan tea.Msg, 16)
+	tui := headlessTUI(&bytes.Buffer{})
 	tui.DisplayUpdateNotice(context.Background(), domain.UpdateNotice{Current: "v1.2.0", Latest: "v1.3.0"})
 
 	if tui.notice == nil || tui.notice.Latest != "v1.3.0" {
 		t.Fatalf("notice not kept for start: %+v", tui.notice)
 	}
 
-	var _ UpdateNotifier = tui
+	if err := tui.startWithModel(recordingModel{msgs: msgs}); err != nil {
+		t.Fatalf("startWithModel error = %v", err)
+	}
+	t.Cleanup(func() { tui.Close(context.Background()) })
+
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case msg := <-msgs:
+			if notice, ok := msg.(updateNoticeMsg); ok {
+				if notice.latest != "v1.3.0" {
+					t.Fatalf("notice.latest = %q, want v1.3.0", notice.latest)
+				}
+				if extra := sentOf[updateNoticeMsg](t, tui, msgs); len(extra) != 0 {
+					t.Fatalf("unexpected extra notices: %+v", extra)
+				}
+
+				var _ UpdateNotifier = tui
+
+				return
+			}
+		case <-deadline:
+			t.Fatal("updateNoticeMsg was not sent on start")
+		}
+	}
 }
 
 func TestJoinLines(t *testing.T) {
@@ -434,7 +462,7 @@ func renderedBy(t *testing.T, options ...StartOption) string {
 		t.Fatalf("Start error = %v", err)
 	}
 
-	if !tui.started {
+	if tui.state != tuiRunning {
 		t.Fatal("Start did not start the program")
 	}
 
@@ -462,7 +490,7 @@ func TestTUI_StartDoesNothingOnceCanceled(t *testing.T) {
 		t.Fatalf("Start error = %v, want context.Canceled", err)
 	}
 
-	if tui.started || tui.program != nil {
+	if tui.state != tuiIdle || tui.program != nil {
 		t.Fatal("Start started the program with a canceled context")
 	}
 }
@@ -475,7 +503,7 @@ func TestTUI_StartsOneProgram(t *testing.T) {
 		t.Fatalf("second startWithModel error = %v", err)
 	}
 
-	if !tui.started || tui.program != program {
+	if tui.state != tuiRunning || tui.program != program {
 		t.Fatal("a second start replaced the running program")
 	}
 }
@@ -490,61 +518,55 @@ func isDone(done <-chan struct{}, wait time.Duration) bool {
 	}
 }
 
-func TestTUI_CloseQuitsTheProgramOnce(t *testing.T) {
+func TestTUI_CloseQuitsEvenWhenCanceled(t *testing.T) {
 	tui, _ := startRecording(t)
 
 	tui.Close(canceledContext())
 
-	if tui.closed || isDone(tui.done, 50*time.Millisecond) {
-		t.Fatal("Close with a canceled context quit the program")
+	if tui.state != tuiClosed || tui.program != nil || !isDone(tui.done, 5*time.Second) {
+		t.Fatal("Close with a canceled context did not quit the program")
 	}
 
+	// Second Close, Wait, and Start after Close are no-ops.
 	tui.Close(context.Background())
+	tui.Wait(context.Background())
 
-	if !tui.closed || !isDone(tui.done, 5*time.Second) {
-		t.Fatal("Close did not quit the program")
+	if err := tui.Start(context.Background()); err != nil {
+		t.Fatalf("Start after Close error = %v", err)
+	}
+
+	if tui.state != tuiClosed || tui.program != nil {
+		t.Fatal("Start restarted a closed TUI")
 	}
 }
 
-func TestTUI_CloseAndWaitWithoutAProgramReturn(t *testing.T) {
-	tui := NewTUI(&bytes.Buffer{})
-	tui.started = true
+func TestTUI_WaitBlocksUntilQuitOrCancel(t *testing.T) {
+	for _, name := range []string{"close", "cancel"} {
+		t.Run(name, func(t *testing.T) {
+			tui, _ := startRecording(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
 
-	returned := make(chan struct{})
+			waited := make(chan struct{})
+			go func() {
+				tui.Wait(ctx)
+				close(waited)
+			}()
 
-	go func() {
-		tui.Close(context.Background())
-		tui.Wait(context.Background())
-		close(returned)
-	}()
+			if isDone(waited, 50*time.Millisecond) {
+				t.Fatal("Wait returned while the program runs")
+			}
 
-	if !isDone(returned, 5*time.Second) {
-		t.Fatal("Close and Wait did not return for a TUI without a program")
-	}
+			if name == "close" {
+				tui.Close(ctx)
+			} else {
+				cancel()
+			}
 
-	if tui.closed {
-		t.Fatal("Close marked a TUI without a program as closed")
-	}
-}
-
-func TestTUI_WaitBlocksUntilTheProgramQuits(t *testing.T) {
-	tui, _ := startRecording(t)
-
-	waited := make(chan struct{})
-
-	go func() {
-		tui.Wait(context.Background())
-		close(waited)
-	}()
-
-	if isDone(waited, 50*time.Millisecond) {
-		t.Fatal("Wait returned while the program runs")
-	}
-
-	tui.Close(context.Background())
-
-	if !isDone(waited, 5*time.Second) {
-		t.Fatal("Wait did not return after the program quit")
+			if !isDone(waited, 5*time.Second) {
+				t.Fatalf("Wait did not return after %s", name)
+			}
+		})
 	}
 }
 
