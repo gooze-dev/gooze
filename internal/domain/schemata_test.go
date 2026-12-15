@@ -214,6 +214,8 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.Equal(t, 3, runner.compileCalls)
 	assert.True(t, runner.lastHasDeadline)
 	assert.Equal(t, schemataReady, entry.state)
+	assert.Equal(t, 2, fs.reads[srcPath])
+	assert.Equal(t, 1, fs.reads[onePath])
 
 	// Nil/missing-source guards.
 	var nilCache *schemataCache
@@ -359,7 +361,11 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 
 			assert.Equal(t, tc.wantCalls, runner.compileCalls)
 			assert.False(t, runner.lastHasDeadline)
-			assert.Equal(t, schemataClosed, cache.pkgs[pkgDir].state)
+			if len(tc.files) == 0 {
+				assert.Nil(t, cache.pkgs[pkgDir])
+			} else {
+				assert.Equal(t, schemataClosed, cache.pkgs[pkgDir].state)
+			}
 			_, handled := cache.run(ctx, muts[0])
 			assert.False(t, handled)
 			cache.Close()
@@ -373,7 +379,8 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 		require.NoError(t, os.MkdirAll(pkgDir, 0o750))
 		origC := []byte("package pa\n\nconst onlyConst = 1\n")
 		origD := []byte("package pa\n\nfunc D(x int) int { return x + 2 }\n")
-		for name, data := range map[string][]byte{"a.go": origA, "b.go": []byte("package ???"), "c.go": origC, "d.go": origD} {
+		origE := []byte("package pa\n\nfunc E(x int) int { return x + 3 }\n")
+		for name, data := range map[string][]byte{"a.go": origA, "b.go": []byte("package ???"), "c.go": origC, "d.go": origD, "e.go": origE} {
 			require.NoError(t, os.WriteFile(filepath.Join(pkgDir, name), data, 0o600))
 		}
 
@@ -401,16 +408,19 @@ func TestSchemataCache_FallbackCases(t *testing.T) {
 			mk("badb", "b.go", "package !!!"),
 			mk("constc", "c.go", "package pa\n\nconst onlyConst = 0\n"),
 			mk("d1", "d.go", strings.Replace(string(origD), "+", "-", 1)),
+			mk("e1", "e.go", strings.Replace(string(origE), "+", "-", 1)),
 		})
 		require.NoError(t, err)
 		defer spill.Close()
 
 		c := newSchemataCache(ctx, WorkspaceOverlay, fs, orch, spill, nil)
+		require.NoError(t, os.Remove(filepath.Join(pkgDir, "e.go")))
 		c.prepare(ctx, mutA1, -time.Second)
 		assert.Equal(t, 1, runner.compileCalls)
 		assert.False(t, runner.lastHasDeadline)
 		assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, "b.go"))
 		assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, "c.go"))
+		assert.NotContains(t, runner.lastFiles, filepath.Join(pkgDir, "e.go"))
 		assert.True(t, c.pkgs[pkgDir].included["a1"])
 		assert.True(t, c.pkgs[pkgDir].included["d1"])
 		c.Close()

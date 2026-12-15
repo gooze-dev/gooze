@@ -207,19 +207,18 @@ type schemataCache struct {
 type schemataState int
 
 const (
-	schemataPending schemataState = iota // indexed; byFile and originals hold pending inputs
+	schemataPending schemataState = iota // indexed; byFile holds pending edits
 	schemataReady                        // compiled; compiled and included are set
 	schemataClosed                       // skipped, failed, or closed; mutants fall back to overlay
 )
 
 type pkgSchemata struct {
-	once      sync.Once
-	state     schemataState
-	pkgDir    string
-	compiled  CompiledPackage
-	included  map[string]bool
-	byFile    map[string][]mutantEdit
-	originals map[string][]byte
+	once     sync.Once
+	state    schemataState
+	pkgDir   string
+	compiled CompiledPackage
+	included map[string]bool
+	byFile   map[string][]mutantEdit
 }
 
 func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSAdapter, orch Orchestrator, mutations pkg.FileSpill[m.Mutation], gate *CoverageIndex) *schemataCache {
@@ -233,19 +232,42 @@ func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSA
 		return nil
 	}
 
+	var (
+		lastFile     string
+		lastOriginal []byte
+	)
+
+	readOriginal := func(filePath string) []byte {
+		if filePath != lastFile {
+			var err error
+
+			lastFile = filePath
+
+			lastOriginal, err = fs.ReadFile(ctx, m.Path(filePath))
+			if err != nil {
+				slog.Debug("Skipping schemata file on read error", "path", filePath, "error", err)
+
+				lastOriginal = nil
+			}
+		}
+
+		return lastOriginal
+	}
+
 	pkgs := map[string]*pkgSchemata{}
 
 	if err := mutations.Range(func(_ uint64, mut m.Mutation) error {
-		indexMutation(ctx, fs, pkgs, mut, gate)
+		indexMutation(pkgs, mut, gate, readOriginal)
 		return nil
 	}); err != nil {
+		slog.Debug("Disabling mutant schemata after spill read error", "error", err)
 		return nil
 	}
 
 	return &schemataCache{fs: fs, runner: runner, pkgs: pkgs}
 }
 
-func indexMutation(ctx context.Context, fs SourceFSAdapter, pkgs map[string]*pkgSchemata, mut m.Mutation, gate *CoverageIndex) {
+func indexMutation(pkgs map[string]*pkgSchemata, mut m.Mutation, gate *CoverageIndex, readOriginal func(string) []byte) {
 	if mut.Source.Origin == nil || mut.Source.Test == nil || len(mut.MutatedCode) == 0 {
 		return
 	}
@@ -254,25 +276,27 @@ func indexMutation(ctx context.Context, fs SourceFSAdapter, pkgs map[string]*pkg
 		return
 	}
 
-	dir, filePath := packageDir(mut), mut.Source.Origin.FullPath
+	filePath := mut.Source.Origin.FullPath
+
+	original := readOriginal(filePath)
+	if original == nil {
+		return
+	}
+
+	start, end, repl, ok := diffRange(original, mut.MutatedCode)
+	if !ok {
+		return
+	}
+
+	dir := packageDir(mut)
 
 	entry := pkgs[dir]
 	if entry == nil {
-		entry = &pkgSchemata{pkgDir: dir, byFile: map[string][]mutantEdit{}, originals: map[string][]byte{}}
+		entry = &pkgSchemata{pkgDir: dir, byFile: map[string][]mutantEdit{}}
 		pkgs[dir] = entry
 	}
 
-	original, loaded := entry.originals[filePath]
-	if !loaded {
-		original, _ = fs.ReadFile(ctx, m.Path(filePath))
-		entry.originals[filePath] = original
-	}
-
-	if original != nil {
-		if start, end, repl, ok := diffRange(original, mut.MutatedCode); ok {
-			entry.byFile[filePath] = append(entry.byFile[filePath], mutantEdit{id: mut.ID, start: start, end: end, repl: repl})
-		}
-	}
+	entry.byFile[filePath] = append(entry.byFile[filePath], mutantEdit{id: mut.ID, start: start, end: end, repl: repl})
 }
 
 // prepare lazily compiles the schemata test binary for mutation's package.
@@ -296,17 +320,22 @@ func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation, timeou
 }
 
 func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, entry *pkgSchemata) {
-	defer func() { entry.byFile, entry.originals = nil, nil }()
+	defer func() { entry.byFile = nil }()
 
 	root, err := c.fs.FindProjectRoot(ctx, m.Path(sample.Source.Origin.FullPath))
 	if err != nil {
+		slog.Debug("Falling back to per-mutant overlay", "package", packageOf(sample.Source.Origin.ShortPath), "error", err)
+
 		entry.state = schemataClosed
+
 		return
 	}
 
+	originals := readPackageFiles(ctx, c.fs, entry.byFile)
+
 	excluded := map[string]bool{}
 	for {
-		files, pkgName, byBase, included := rewritePackageFiles(entry, excluded)
+		files, pkgName, byBase, included := rewritePackageFiles(entry, originals, excluded)
 		if len(included) < 2 {
 			break
 		}
@@ -336,12 +365,28 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 	entry.state = schemataClosed
 }
 
-func rewritePackageFiles(entry *pkgSchemata, excluded map[string]bool) (map[string][]byte, string, map[string][]mutantLineRange, map[string]bool) {
+func readPackageFiles(ctx context.Context, fs SourceFSAdapter, byFile map[string][]mutantEdit) map[string][]byte {
+	originals := make(map[string][]byte, len(byFile))
+
+	for filePath := range byFile {
+		data, err := fs.ReadFile(ctx, m.Path(filePath))
+		if err != nil {
+			slog.Debug("Skipping schemata file on read error", "path", filePath, "error", err)
+			continue
+		}
+
+		originals[filePath] = data
+	}
+
+	return originals
+}
+
+func rewritePackageFiles(entry *pkgSchemata, originals map[string][]byte, excluded map[string]bool) (map[string][]byte, string, map[string][]mutantLineRange, map[string]bool) {
 	files, byBase, included := map[string][]byte{}, map[string][]mutantLineRange{}, map[string]bool{}
 	pkgName := ""
 
 	for _, filePath := range slices.Sorted(maps.Keys(entry.byFile)) {
-		name, code, ranges, err := buildFileSchemata(entry.originals[filePath], entry.byFile[filePath], excluded)
+		name, code, ranges, err := buildFileSchemata(originals[filePath], entry.byFile[filePath], excluded)
 		if err != nil || len(ranges) == 0 {
 			continue
 		}
@@ -407,7 +452,7 @@ func (c *schemataCache) Close() {
 		default:
 		}
 
-		entry.byFile, entry.originals = nil, nil
+		entry.byFile = nil
 		entry.state = schemataClosed
 	}
 }
