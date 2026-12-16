@@ -112,10 +112,6 @@ func newSchemataCache(ctx context.Context, workspace WorkspaceMode, fs SourceFSA
 		return nil
 	}
 
-	for _, entry := range pkgs {
-		entry.remaining.Store(int64(len(entry.tracked)))
-	}
-
 	return &schemataCache{fs: fs, runner: runner, pkgs: pkgs}
 }
 
@@ -148,8 +144,12 @@ func indexMutation(pkgs map[string]*pkgSchemata, mut m.Mutation, gate *CoverageI
 		pkgs[dir] = entry
 	}
 
-	entry.byFile[filePath] = append(entry.byFile[filePath], mutantEdit{id: mut.ID, start: start, end: end, repl: repl})
-	entry.tracked[mut.ID] = true
+	if !entry.tracked[mut.ID] {
+		entry.byFile[filePath] = append(entry.byFile[filePath], mutantEdit{id: mut.ID, start: start, end: end, repl: repl})
+		entry.tracked[mut.ID] = true
+	}
+
+	entry.remaining.Add(1)
 }
 
 func (c *schemataCache) entry(mutation m.Mutation) *pkgSchemata {

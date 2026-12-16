@@ -432,6 +432,53 @@ func TestSchemataCache_CheckTests(t *testing.T) {
 	assert.Equal(t, 0, *cCalls)
 }
 
+func TestSchemataCache_DuplicateID(t *testing.T) {
+	ctx := context.Background()
+	orig := []byte("package greet\n\nfunc Hello() string { return \"abc\" }\nfunc Extra() string { return \"xyz\" }\n")
+	pkgDir := filepath.Join("/repo", "greet")
+	sameCode := strings.Replace(string(orig), "\"abc\"", "\"\"", 1)
+
+	mutRet := testMut(pkgDir, "greet", "same-id", "greet.go", sameCode)
+	mutRet.Type = mgen.Return
+	mutStr := testMut(pkgDir, "greet", "same-id", "greet.go", sameCode)
+	mutStr.Type = mgen.Strings
+	mutOther := testMut(pkgDir, "greet", "other-id", "greet.go", strings.Replace(string(orig), "\"xyz\"", "\"\"", 1))
+
+	spill, err := pkg.FromSlice([]m.Mutation{mutRet, mutStr, mutOther})
+	require.NoError(t, err)
+	defer spill.Close()
+
+	fs := newStubFS("/repo", map[string][]byte{"greet/greet.go": orig})
+	runner := &fakeSchemataRunner{runResults: map[string]fakeRun{
+		"same-id":  {out: "--- FAIL: TestHello (0.00s)\n", err: errors.New("exit 1")},
+		"other-id": {out: "PASS\n"},
+	}}
+	cache := newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, runner), spill, nil)
+	require.NotNil(t, cache)
+	defer cache.Close()
+
+	cache.prepare(ctx, mutRet, 0)
+	assert.Equal(t, 1, runner.compileCalls)
+	code := runner.lastFiles[filepath.Join(pkgDir, "greet.go")]
+	assert.Equal(t, 1, strings.Count(string(code), `case "same-id":`))
+	_, parseErr := parser.ParseFile(token.NewFileSet(), "greet.go", code, 0)
+	require.NoError(t, parseErr)
+
+	for _, mut := range []m.Mutation{mutRet, mutStr} {
+		res, handled := cache.run(ctx, mut)
+		require.True(t, handled)
+		assert.Equal(t, rpt.Killed, res[mut.Type][0].Status)
+		cache.finish(mut)
+		assert.Equal(t, 0, runner.closeCalls)
+	}
+
+	res, handled := cache.run(ctx, mutOther)
+	require.True(t, handled)
+	assert.Equal(t, rpt.Survived, res[mutOther.Type][0].Status)
+	cache.finish(mutOther)
+	assert.Equal(t, 1, runner.closeCalls)
+}
+
 func subPlus(src []byte, op string) string { return strings.Replace(string(src), "+", op, 1) }
 
 func testMut(pkgDir, shortPkg, id, file, code string) m.Mutation {
