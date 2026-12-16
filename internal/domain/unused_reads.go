@@ -236,10 +236,14 @@ func identifiers(code []byte) map[string]bool {
 	// comments are no identifiers.
 	s.Init(fset.AddFile("", -1, len(code)), code, nil, 0) //gooze:ignore numbers,unary
 
-	for _, tok, lit := s.Scan(); tok != token.EOF; _, tok, lit = s.Scan() {
+	// Every token but a semicolon inserted at the end, and EOF, takes at
+	// least a byte, so a scan per byte of code reaches every identifier. A bound
+	// instead of a check for EOF keeps a mutated condition from scanning
+	// forever.
+	for range code {
 		// Equivalent mutant: below IDENT, only an illegal token has a literal,
 		// which no read is named.
-		if tok == token.IDENT { //gooze:ignore comparison
+		if _, tok, lit := s.Scan(); tok == token.IDENT { //gooze:ignore comparison
 			names[lit] = true
 		}
 	}
