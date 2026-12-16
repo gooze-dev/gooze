@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -224,6 +225,7 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	assert.True(t, runner.lastHasDeadline)
 	assert.Contains(t, string(runner.lastFiles[srcPath]), "//line "+filepath.ToSlash(srcPath)+":")
 	assert.Equal(t, schemataReady, entry.state)
+	assert.Nil(t, entry.byFile)
 	assert.Equal(t, map[string]int{srcPath: 2, onePath: 1}, fs.reads)
 
 	// Nil and invalid-source guards.
@@ -275,6 +277,7 @@ func TestSchemataCache_Lifecycle(t *testing.T) {
 	cache.finish(mut4)
 	assert.Equal(t, 1, runner.closeCalls)
 	assert.Equal(t, schemataClosed, entry.state)
+	assert.Nil(t, entry.compiled)
 
 	entry.state = schemataPending
 	cache.finish(mut1)
@@ -432,6 +435,124 @@ func TestSchemataCache_CheckTests(t *testing.T) {
 	assert.Equal(t, 0, *cCalls)
 }
 
+func TestSchemataCache_DuplicateID(t *testing.T) {
+	ctx := context.Background()
+	orig := []byte("package greet\n\nfunc Hello() string { return \"abc\" }\nfunc Extra() string { return \"xyz\" }\n")
+	pkgDir := filepath.Join("/repo", "greet")
+	sameCode := strings.Replace(string(orig), "\"abc\"", "\"\"", 1)
+
+	mutRet := testMut(pkgDir, "greet", "same-id", "greet.go", sameCode)
+	mutRet.Type = mgen.Return
+	mutStr := testMut(pkgDir, "greet", "same-id", "greet.go", sameCode)
+	mutStr.Type = mgen.Strings
+	mutOther := testMut(pkgDir, "greet", "other-id", "greet.go", strings.Replace(string(orig), "\"xyz\"", "\"\"", 1))
+
+	spill, err := pkg.FromSlice([]m.Mutation{mutRet, mutStr, mutOther})
+	require.NoError(t, err)
+	defer spill.Close()
+
+	fs := newStubFS("/repo", map[string][]byte{"greet/greet.go": orig})
+	runner := &fakeSchemataRunner{runResults: map[string]fakeRun{
+		"same-id":  {out: "--- FAIL: TestHello (0.00s)\n", err: errors.New("exit 1")},
+		"other-id": {out: "PASS\n"},
+	}}
+	cache := newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, runner), spill, nil)
+	require.NotNil(t, cache)
+	defer cache.Close()
+
+	cache.prepare(ctx, mutRet, 0)
+	assert.Equal(t, 1, runner.compileCalls)
+	code := runner.lastFiles[filepath.Join(pkgDir, "greet.go")]
+	assert.Equal(t, 1, strings.Count(string(code), `case "same-id":`))
+	_, parseErr := parser.ParseFile(token.NewFileSet(), "greet.go", code, 0)
+	require.NoError(t, parseErr)
+
+	for _, mut := range []m.Mutation{mutRet, mutStr} {
+		res, handled := cache.run(ctx, mut)
+		require.True(t, handled)
+		assert.Equal(t, rpt.Killed, res[mut.Type][0].Status)
+		cache.finish(mut)
+		assert.Equal(t, 0, runner.closeCalls)
+	}
+
+	res, handled := cache.run(ctx, mutOther)
+	require.True(t, handled)
+	assert.Equal(t, rpt.Survived, res[mutOther.Type][0].Status)
+	cache.finish(mutOther)
+	assert.Equal(t, 1, runner.closeCalls)
+}
+
+func TestSchemataCache_ConcurrentRunAndClose(t *testing.T) {
+	ctx := context.Background()
+	orig := []byte("package calc\n\nfunc Add(a, b int) int { return a + b }\n")
+	calcDir := filepath.Join("/repo", "calc")
+	mut1 := testMut(calcDir, "calc", "m1", "calc.go", subPlus(orig, "-"))
+	mut1Dup := testMut(calcDir, "calc", "m1", "calc.go", subPlus(orig, "-"))
+	mut1Dup.Type = mgen.Return
+	mut2 := testMut(calcDir, "calc", "m2", "calc.go", subPlus(orig, "*"))
+
+	// Parallel workers with duplicate IDs finish cleanly under -race.
+	muts := []m.Mutation{mut1, mut1Dup, mut2, mut1, mut2}
+	fs := newStubFS("/repo", map[string][]byte{"calc/calc.go": orig})
+	spill, err := pkg.FromSlice(muts)
+	require.NoError(t, err)
+	defer spill.Close()
+
+	runner := &fakeSchemataRunner{runResults: map[string]fakeRun{"m1": {out: "PASS\n"}, "m2": {out: "PASS\n"}}}
+	cache := newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, runner), spill, nil)
+	defer cache.Close()
+
+	var wg sync.WaitGroup
+	for _, mut := range muts {
+		wg.Add(1)
+		go func(mut m.Mutation) {
+			defer wg.Done()
+			defer cache.finish(mut)
+			cache.prepare(ctx, mut, 0)
+			res, handled := cache.run(ctx, mut)
+			assert.True(t, handled)
+			assert.Equal(t, rpt.Survived, res[mut.Type][0].Status)
+		}(mut)
+	}
+	wg.Wait()
+	assert.Equal(t, 1, runner.compileCalls)
+	assert.Equal(t, 1, runner.closeCalls)
+
+	// Close waits for an in-flight Run to finish before removing the binary.
+	inRun, releaseRun, closeDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	blockRunner := &fakeSchemataRunner{
+		runResults: map[string]fakeRun{"m1": {out: "PASS\n"}},
+		onRun:      func() { close(inRun); <-releaseRun },
+	}
+	spill2, err := pkg.FromSlice([]m.Mutation{mut1, mut2})
+	require.NoError(t, err)
+	defer spill2.Close()
+
+	cache2 := newSchemataCache(ctx, WorkspaceOverlay, fs, NewOrchestrator(fs, blockRunner), spill2, nil)
+	cache2.prepare(ctx, mut1, 0)
+
+	runDone := make(chan m.Result, 1)
+	go func() {
+		res, _ := cache2.run(ctx, mut1)
+		runDone <- res
+	}()
+	<-inRun
+
+	go func() { cache2.Close(); close(closeDone) }()
+	select {
+	case <-closeDone:
+		t.Fatal("Close returned while Run was still in flight")
+	case <-time.After(10 * time.Millisecond):
+	}
+
+	close(releaseRun)
+	assert.Equal(t, rpt.Survived, (<-runDone)[mut1.Type][0].Status)
+	<-closeDone
+	assert.Equal(t, 1, blockRunner.closeCalls)
+	_, handled := cache2.run(ctx, mut1)
+	assert.False(t, handled)
+}
+
 func subPlus(src []byte, op string) string { return strings.Replace(string(src), "+", op, 1) }
 
 func testMut(pkgDir, shortPkg, id, file, code string) m.Mutation {
@@ -490,11 +611,14 @@ type fakeRun struct {
 
 type fakeSchemataRunner struct {
 	TestRunnerAdapter
+	mu              sync.Mutex
 	badIDs          []string
 	compileErr      error
 	onCompile       func(context.Context)
+	onRun           func()
 	compileCalls    int
 	closeCalls      int
+	closed          bool
 	lastHasDeadline bool
 	lastFiles       map[string][]byte
 	runResults      map[string]fakeRun
@@ -502,13 +626,18 @@ type fakeSchemataRunner struct {
 }
 
 func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string, files map[string][]byte) (CompiledPackage, string, error) {
+	r.mu.Lock()
 	r.compileCalls++
+	attempt := r.compileCalls
 	_, r.lastHasDeadline = ctx.Deadline()
 	r.lastFiles = files
-	if r.onCompile != nil {
-		r.onCompile(ctx)
+	hook := r.onCompile
+	r.mu.Unlock()
+
+	if hook != nil {
+		hook(ctx)
 	}
-	if r.compileCalls > 10 {
+	if attempt > 10 {
 		panic("unexpected retry loop in CompilePackage")
 	}
 	if r.compileErr != nil {
@@ -531,12 +660,26 @@ func (r *fakeSchemataRunner) CompilePackage(ctx context.Context, _, _, _ string,
 }
 
 func (r *fakeSchemataRunner) Run(_ context.Context, mutantID string, _ []string) (string, error) {
+	r.mu.Lock()
+	closed := r.closed
 	r.runIDs = append(r.runIDs, mutantID)
-	res := r.runResults[mutantID]
+	res, hook := r.runResults[mutantID], r.onRun
+	r.mu.Unlock()
+
+	if closed {
+		return "", errors.New("run after close")
+	}
+	if hook != nil {
+		hook()
+	}
+
 	return res.out, res.err
 }
 
 func (r *fakeSchemataRunner) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed = true
 	r.closeCalls++
 	return nil
 }
