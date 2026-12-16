@@ -287,6 +287,10 @@ func TestGenerateComparisonMutations_SkipsEquivalentMutantsOfNonNegativeVariable
 			name: "not a length", cond: "k > 0",
 			src: "package p\nfunc f(s []int) bool {\n\tk := s[0]\n\treturn k > 0\n}\n",
 		},
+		{
+			name: "shadowed len", cond: "n > 0",
+			src: "package p\nfunc f(s []int) bool {\n\tlen := func([]int) int { return -1 }\n\tn := len(s)\n\treturn n > 0\n}\n",
+		},
 	}
 
 	for _, tt := range tests {
@@ -764,6 +768,26 @@ func TestGenerateComparisonMutations_SkipsNotEqualForCountingLoops(t *testing.T)
 		{
 			name: "counter from a length that only goes up (non-negative)", cond: "i > 0", skipped: "i != 0",
 			src: "package p\nfunc f(s []int) {\n\tfor i := len(s); i > 0; i++ {\n\t}\n}\n",
+		},
+		{
+			name: "shadowed len with zero arguments", cond: "i < len()",
+			src: "package p\nfunc f() {\n\tlen := func() int { return 5 }\n\tfor i := 0; i < len(); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "shadowed cap with zero arguments", cond: "i < cap()",
+			src: "package p\nfunc f() {\n\tcap := func() int { return 5 }\n\tfor i := 0; i < cap(); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "package-level shadowed len with zero arguments", cond: "i < len()",
+			src: "package p\nfunc f() {\n\tfor i := 0; i < len(); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "package-level shadowed len with two arguments", cond: "i < len(s, s)",
+			src: "package p\nfunc f(s []int) {\n\tfor i := 0; i < len(s, s); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "shadowed len with one argument", cond: "i < len(s)",
+			src: "package p\nfunc f(s []int) {\n\tlen := func([]int) int { return -1 }\n\tfor i := 0; i < len(s); i++ {\n\t}\n}\n",
 		},
 	}
 
