@@ -24,18 +24,43 @@ type typeInfo struct {
 }
 
 // comparisonFacts returns what type information tells the comparison
-// mutagen about source (see mutagens.Facts): the expressions a range gives
-// keys in [0, len) over. It knows nothing when types don't ask for
-// comparison mutants or the mutagen has no type information.
+// mutagen about source (see mutagens.Facts): indexed range expressions,
+// non-negative expressions, shadowed len/cap calls, and math type bounds.
+// It knows nothing when types don't ask for comparison mutants or the mutagen
+// has no type information.
 func (mg *mutagen) comparisonFacts(ctx context.Context, source rpt.Source, types []mgen.Type) mutagens.Facts {
 	if mg.types == nil || !slices.Contains(types, mgen.Comparison) {
 		return mutagens.Facts{}
 	}
 
-	indexed := map[[2]int]bool{}
-	for span := range mg.types.IndexedExprs(ctx, source.Origin.FullPath) {
-		indexed[[2]int{span.Start, span.End}] = true
+	path := source.Origin.FullPath
+	cf := mg.types.ComparisonFacts(ctx, path)
+
+	bounds := map[[2]int]mutagens.Orderings{}
+
+	for span, kind := range cf.TypeBounds {
+		switch kind {
+		case BoundLess:
+			bounds[[2]int{span.Start, span.End}] = mutagens.Less
+		case BoundGreater:
+			bounds[[2]int{span.Start, span.End}] = mutagens.Greater
+		default:
+		}
 	}
 
-	return mutagens.Facts{Indexed: indexed}
+	return mutagens.Facts{
+		Indexed:        spanSet(mg.types.IndexedExprs(ctx, path)),
+		NonNegative:    spanSet(cf.NonNegative),
+		ShadowedLenCap: spanSet(cf.ShadowedLenCap),
+		TypeBounds:     bounds,
+	}
+}
+
+func spanSet(spans map[Span]bool) map[[2]int]bool {
+	out := make(map[[2]int]bool, len(spans))
+	for span := range spans {
+		out[[2]int{span.Start, span.End}] = true
+	}
+
+	return out
 }

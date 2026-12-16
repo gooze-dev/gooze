@@ -46,8 +46,9 @@ type fileExprs struct {
 	// fixed are the string literals no mutant may change, and constants the
 	// values of the named constants that are case values or composite keys
 	// (see addStringConsts).
-	fixed     map[domain.Span]bool
-	constants map[domain.Span]constant.Value
+	fixed      map[domain.Span]bool
+	constants  map[domain.Span]constant.Value
+	comparison domain.ComparisonFacts
 }
 
 // NewExprTypes returns an ExprTypes with nothing checked yet.
@@ -144,6 +145,11 @@ func (e *ExprTypes) ReturnZeros(ctx context.Context, file string) map[domain.Spa
 	return e.file(ctx, file).zeros
 }
 
+// ComparisonFacts implements domain.ExprTypes.
+func (e *ExprTypes) ComparisonFacts(ctx context.Context, file string) domain.ComparisonFacts {
+	return e.file(ctx, file).comparison
+}
+
 // file returns the expressions of file, type-checking its package the first
 // time one of its files is asked for.
 func (e *ExprTypes) file(ctx context.Context, file string) fileExprs {
@@ -201,6 +207,7 @@ func (e *ExprTypes) check(ctx context.Context, dir string) map[string]fileExprs 
 	addReturnZeros(e.fset, files, info, exprs)
 	addCallFacts(e.fset, files, info, exprs)
 	addStringConsts(e.fset, files, info, exprs)
+	addComparisonFacts(e.fset, files, info, exprs)
 
 	return exprs
 }
@@ -214,6 +221,11 @@ func fileOf(exprs map[string]fileExprs, file string) fileExprs {
 			integers: map[domain.Span]bool{}, unordered: map[domain.Span]bool{},
 			zeros: map[domain.Span]string{}, calls: map[domain.Span]domain.CallFact{},
 			fixed: map[domain.Span]bool{}, constants: map[domain.Span]constant.Value{},
+			comparison: domain.ComparisonFacts{
+				NonNegative:    map[domain.Span]bool{},
+				ShadowedLenCap: map[domain.Span]bool{},
+				TypeBounds:     map[domain.Span]domain.BoundKind{},
+			},
 		}
 		exprs[file] = f
 	}

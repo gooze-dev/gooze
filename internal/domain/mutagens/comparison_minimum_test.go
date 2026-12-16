@@ -27,9 +27,10 @@ func comparisonMutants(t *testing.T, expr string) []string {
 	}
 
 	var mutants []string
+	facts := Facts{Index: NewFileIndex(file)}
 
 	ast.Inspect(file, func(n ast.Node) bool {
-		for _, mutation := range GenerateComparisonMutations(n, fset, []byte(code), rpt.Source{}) {
+		for _, mutation := range GenerateComparisonMutationsWith(n, fset, []byte(code), rpt.Source{}, facts) {
 			mutated := strings.TrimPrefix(string(mutation.MutatedCode), prefix)
 			mutants = append(mutants, strings.TrimSuffix(mutated, " }\n"))
 		}
@@ -133,9 +134,10 @@ func comparisonMutantLines(t *testing.T, src string) []string {
 	}
 
 	var lines []string
+	facts := Facts{Index: NewFileIndex(file)}
 
 	ast.Inspect(file, func(n ast.Node) bool {
-		for _, mutation := range GenerateComparisonMutations(n, fset, []byte(src), rpt.Source{}) {
+		for _, mutation := range GenerateComparisonMutationsWith(n, fset, []byte(src), rpt.Source{}, facts) {
 			original := strings.Split(src, "\n")
 			for i, line := range strings.Split(string(mutation.MutatedCode), "\n") {
 				if i < len(original) && line != original[i] {
@@ -160,18 +162,6 @@ func TestGenerateComparisonMutations_SkipsEquivalentMutantsOfNonNegativeVariable
 		skipped string // the equivalent mutant; "" keeps all five
 	}{
 		{
-			name: "unsigned parameter", cond: "u <= 0", skipped: "u == 0",
-			src: "package p\nfunc f(u uint16) bool {\n\treturn u <= 0\n}\n",
-		},
-		{
-			name: "byte parameter", cond: "b > 0", skipped: "b != 0",
-			src: "package p\nfunc f(b byte) bool {\n\treturn b > 0\n}\n",
-		},
-		{
-			name: "unsigned var", cond: "x == 0", skipped: "x <= 0",
-			src: "package p\nfunc f() bool {\n\tvar x uint\n\treturn x == 0\n}\n",
-		},
-		{
 			name: "length in a variable", cond: "n > 0", skipped: "n != 0",
 			src: "package p\nfunc f(s []int) bool {\n\tn := len(s)\n\treturn n > 0\n}\n",
 		},
@@ -182,30 +172,6 @@ func TestGenerateComparisonMutations_SkipsEquivalentMutantsOfNonNegativeVariable
 		{
 			name: "capacity on the left", cond: "0 < c", skipped: "0 != c",
 			src: "package p\nfunc f(s []int) bool {\n\tc := cap(s)\n\treturn 0 < c\n}\n",
-		},
-		{
-			name: "uint8 parameter", cond: "u > 0", skipped: "u != 0",
-			src: "package p\nfunc f(u uint8) bool {\n\treturn u > 0\n}\n",
-		},
-		{
-			name: "uint32 parameter", cond: "u > 0", skipped: "u != 0",
-			src: "package p\nfunc f(u uint32) bool {\n\treturn u > 0\n}\n",
-		},
-		{
-			name: "uint64 parameter", cond: "u > 0", skipped: "u != 0",
-			src: "package p\nfunc f(u uint64) bool {\n\treturn u > 0\n}\n",
-		},
-		{
-			name: "uintptr parameter", cond: "u > 0", skipped: "u != 0",
-			src: "package p\nfunc f(u uintptr) bool {\n\treturn u > 0\n}\n",
-		},
-		{
-			name: "unsigned constant", cond: "k == 0", skipped: "k <= 0",
-			src: "package p\nconst k uint = 3\nfunc f() bool {\n\treturn k == 0\n}\n",
-		},
-		{
-			name: "type named like an unsigned type", cond: "u > 0",
-			src: "package p\ntype uint16 int\nfunc f(u uint16) bool {\n\treturn u > 0\n}\n",
 		},
 		{
 			name: "function", cond: "g > 0",
@@ -287,6 +253,10 @@ func TestGenerateComparisonMutations_SkipsEquivalentMutantsOfNonNegativeVariable
 			name: "not a length", cond: "k > 0",
 			src: "package p\nfunc f(s []int) bool {\n\tk := s[0]\n\treturn k > 0\n}\n",
 		},
+		{
+			name: "shadowed len", cond: "n > 0",
+			src: "package p\nfunc f(s []int) bool {\n\tlen := func([]int) int { return -1 }\n\tn := len(s)\n\treturn n > 0\n}\n",
+		},
 	}
 
 	for _, tt := range tests {
@@ -329,87 +299,13 @@ func lineWith(src, s string) string {
 	return ""
 }
 
-func TestGenerateComparisonMutations_SkipsEquivalentMutantsOfNonNegativeCallsAndCounters(t *testing.T) {
+func TestGenerateComparisonMutations_SkipsEquivalentMutantsOfCounters(t *testing.T) {
 	tests := []struct {
 		name    string
 		src     string
 		cond    string // the comparison, as written on its own line
 		skipped string // the equivalent mutant; "" keeps all five
 	}{
-		// Standard-library functions that never return a negative value.
-		{
-			name: "strings.Count", cond: "strings.Count(s, \"a\") > 0", skipped: "strings.Count(s, \"a\") != 0",
-			src: "package p\nimport \"strings\"\nfunc f(s string) bool {\n\treturn strings.Count(s, \"a\") > 0\n}\n",
-		},
-		{
-			name: "utf8.RuneCountInString", cond: "utf8.RuneCountInString(s) == 0", skipped: "utf8.RuneCountInString(s) <= 0",
-			src: "package p\nimport \"unicode/utf8\"\nfunc f(s string) bool {\n\treturn utf8.RuneCountInString(s) == 0\n}\n",
-		},
-		{
-			name: "flag.NArg", cond: "flag.NArg() == 0", skipped: "flag.NArg() <= 0",
-			src: "package p\nimport \"flag\"\nfunc f() bool {\n\treturn flag.NArg() == 0\n}\n",
-		},
-		{
-			name: "renamed import", cond: "str.Count(s, \"a\") > 0", skipped: "str.Count(s, \"a\") != 0",
-			src: "package p\nimport str \"strings\"\nfunc f(s string) bool {\n\treturn str.Count(s, \"a\") > 0\n}\n",
-		},
-		{
-			name: "function that can return -1", cond: "utf8.RuneLen(r) > 0",
-			src: "package p\nimport \"unicode/utf8\"\nfunc f(r rune) bool {\n\treturn utf8.RuneLen(r) > 0\n}\n",
-		},
-		{
-			name: "strings.Index", cond: "strings.Index(s, \"a\") == 0",
-			src: "package p\nimport \"strings\"\nfunc f(s string) bool {\n\treturn strings.Index(s, \"a\") == 0\n}\n",
-		},
-		{
-			name: "package name shadowed by a variable", cond: "strings.Count(s, \"a\") > 0",
-			src: "package p\nimport \"strings\"\ntype counter struct{}\nfunc (counter) Count(string, string) int { return -1 }\nfunc f(s string) bool {\n\t_ = strings.ToUpper\n\t{\n\t\tstrings := counter{}\n\t\treturn strings.Count(s, \"a\") > 0\n\t}\n}\n",
-		},
-		{
-			name: "Count of a package that isn't imported", cond: "strings.Count(s, \"a\") > 0",
-			src: "package p\nfunc f(s string) bool {\n\treturn strings.Count(s, \"a\") > 0\n}\n",
-		},
-		// Methods, when the receiver's type is visible.
-		{
-			name: "Builder variable", cond: "b.Len() == 0", skipped: "b.Len() <= 0",
-			src: "package p\nimport \"strings\"\nfunc f() bool {\n\tvar b strings.Builder\n\treturn b.Len() == 0\n}\n",
-		},
-		{
-			name: "Buffer pointer parameter", cond: "b.Len() > 0", skipped: "b.Len() != 0",
-			src: "package p\nimport \"bytes\"\nfunc f(b *bytes.Buffer) bool {\n\treturn b.Len() > 0\n}\n",
-		},
-		{
-			name: "Builder from a composite literal", cond: "b.Cap() > 0", skipped: "b.Cap() != 0",
-			src: "package p\nimport \"strings\"\nfunc f() bool {\n\tb := &strings.Builder{}\n\treturn b.Cap() > 0\n}\n",
-		},
-		{
-			name: "FlagSet from NewFlagSet", cond: "fs.NArg() == 0", skipped: "fs.NArg() <= 0",
-			src: "package p\nimport \"flag\"\nfunc f() bool {\n\tfs := flag.NewFlagSet(\"x\", flag.ContinueOnError)\n\treturn fs.NArg() == 0\n}\n",
-		},
-		{
-			name: "Reader from strings.NewReader", cond: "r.Len() == 0", skipped: "r.Len() <= 0",
-			src: "package p\nimport \"strings\"\nfunc f(s string) bool {\n\tr := strings.NewReader(s)\n\treturn r.Len() == 0\n}\n",
-		},
-		{
-			name: "Len of an own type", cond: "b.Len() == 0",
-			src: "package p\ntype buf struct{}\nfunc (buf) Len() int { return -1 }\nfunc f(b buf) bool {\n\treturn b.Len() == 0\n}\n",
-		},
-		{
-			name: "Len of a field", cond: "s.b.Len() == 0",
-			src: "package p\nimport \"strings\"\ntype t struct{ b strings.Builder }\nfunc f(s *t) bool {\n\treturn s.b.Len() == 0\n}\n",
-		},
-		{
-			name: "a method the allowlist doesn't name", cond: "b.Grow(1) == 0",
-			src: "package p\nimport \"strings\"\nfunc f(b *strings.Builder) bool {\n\treturn b.Grow(1) == 0\n}\n",
-		},
-		{
-			name: "Builder from new", cond: "b.Len() == 0",
-			src: "package p\nimport \"strings\"\nfunc f() bool {\n\tb := new(strings.Builder)\n\treturn b.Len() == 0\n}\n",
-		},
-		{
-			name: "constructor called on a field", cond: "r.Len() == 0",
-			src: "package p\ntype t struct{ x x }\ntype x struct{}\nfunc (x) NewReader(string) *reader { return nil }\ntype reader struct{}\nfunc (*reader) Len() int { return -1 }\nfunc f(v t, s string) bool {\n\tr := v.x.NewReader(s)\n\treturn r.Len() == 0\n}\n",
-		},
 		{
 			name: "a field compared with 0", cond: "v.n == 0",
 			src: "package p\ntype t struct{ n int }\nfunc f(v t) bool {\n\treturn v.n == 0\n}\n",
@@ -430,10 +326,6 @@ func TestGenerateComparisonMutations_SkipsEquivalentMutantsOfNonNegativeCallsAnd
 		{
 			name: "length increased", cond: "n > 0", skipped: "n != 0",
 			src: "package p\nfunc f(s []int) bool {\n\tn := len(s)\n\tn++\n\treturn n > 0\n}\n",
-		},
-		{
-			name: "counter from a non-negative call", cond: "n > 0", skipped: "n != 0",
-			src: "package p\nimport \"strings\"\nfunc f(s string) bool {\n\tn := strings.Count(s, \"a\")\n\tn++\n\treturn n > 0\n}\n",
 		},
 		{
 			name: "counter decremented", cond: "c > 0",
@@ -535,71 +427,6 @@ func splitComparison(cond string) (x, op, y string) {
 	}
 
 	return cond, "", ""
-}
-
-// TestNonNegativeAllowlists checks that every entry of the allowlists makes 0
-// the minimum of its call, so a typo or a removed entry shows.
-func TestNonNegativeAllowlists(t *testing.T) {
-	type check struct{ name, src, cond, skipped string }
-
-	var checks []check
-
-	for fn := range nonNegativeFuncs {
-		path, name := fn[0], fn[1]
-		pkg := path[strings.LastIndex(path, "/")+1:]
-		call := pkg + "." + name + "(x)"
-		checks = append(checks, check{
-			name: path + "." + name, cond: call + " == 0", skipped: call + " <= 0",
-			src: "package p\nimport \"" + path + "\"\nfunc f(x int) bool {\n\treturn " + call + " == 0\n}\n",
-		})
-	}
-
-	for method := range nonNegativeMethods {
-		path, typ := splitType(method[0])
-		pkg := path[strings.LastIndex(path, "/")+1:]
-		call := "r." + method[1] + "()"
-		checks = append(checks, check{
-			name: method[0] + "." + method[1], cond: call + " == 0", skipped: call + " <= 0",
-			src: "package p\nimport \"" + path + "\"\nfunc f(r *" + pkg + "." + typ + ") bool {\n\treturn " + call + " == 0\n}\n",
-		})
-	}
-
-	for ctor, typ := range constructors {
-		path, name := ctor[0], ctor[1]
-		pkg := path[strings.LastIndex(path, "/")+1:]
-		call := "r." + methodOf(typ) + "()"
-		checks = append(checks, check{
-			name: path + "." + name, cond: call + " == 0", skipped: call + " <= 0",
-			src: "package p\nimport \"" + path + "\"\nfunc f(x int) bool {\n\tr := " + pkg + "." + name + "(x)\n\treturn " + call + " == 0\n}\n",
-		})
-	}
-
-	for _, c := range checks {
-		t.Run(c.name, func(t *testing.T) {
-			line := strings.TrimSpace(lineWith(c.src, c.cond))
-			if got := comparisonMutantLines(t, c.src); slices.Contains(got, strings.Replace(line, c.cond, c.skipped, 1)) {
-				t.Fatalf("%s: the equivalent mutant %s is still generated", c.name, c.skipped)
-			}
-		})
-	}
-}
-
-// splitType splits "import/path.Type" into its import path and type name.
-func splitType(qualified string) (path, typ string) {
-	i := strings.LastIndex(qualified, ".")
-
-	return qualified[:i], qualified[i+1:]
-}
-
-// methodOf returns a method of typ in nonNegativeMethods.
-func methodOf(typ string) string {
-	for method := range nonNegativeMethods {
-		if method[0] == typ {
-			return method[1]
-		}
-	}
-
-	return ""
 }
 
 func TestGenerateComparisonMutations_SkipsNotEqualForCountingLoops(t *testing.T) {
@@ -764,6 +591,30 @@ func TestGenerateComparisonMutations_SkipsNotEqualForCountingLoops(t *testing.T)
 		{
 			name: "counter from a length that only goes up (non-negative)", cond: "i > 0", skipped: "i != 0",
 			src: "package p\nfunc f(s []int) {\n\tfor i := len(s); i > 0; i++ {\n\t}\n}\n",
+		},
+		{
+			name: "inclusive bound", cond: "i <= len(s)",
+			src: "package p\nfunc f(s []int) {\n\tfor i := 0; i <= len(s); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "shadowed len with zero arguments", cond: "i < len()",
+			src: "package p\nfunc f() {\n\tlen := func() int { return 5 }\n\tfor i := 0; i < len(); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "shadowed cap with zero arguments", cond: "i < cap()",
+			src: "package p\nfunc f() {\n\tcap := func() int { return 5 }\n\tfor i := 0; i < cap(); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "package-level shadowed len with zero arguments", cond: "i < len()",
+			src: "package p\nfunc f() {\n\tfor i := 0; i < len(); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "package-level shadowed len with two arguments", cond: "i < len(s, s)",
+			src: "package p\nfunc f(s []int) {\n\tfor i := 0; i < len(s, s); i++ {\n\t}\n}\n",
+		},
+		{
+			name: "shadowed len with one argument", cond: "i < len(s)",
+			src: "package p\nfunc f(s []int) {\n\tlen := func([]int) int { return -1 }\n\tfor i := 0; i < len(s); i++ {\n\t}\n}\n",
 		},
 	}
 
