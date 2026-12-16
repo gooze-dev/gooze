@@ -18,7 +18,7 @@ import (
 
 // GenerateComparisonMutations generates comparison operator mutations for the
 // given AST node, leaving out the mutants that are equivalent because one
-// operand is the minimum of the other (see equivalentMutantOp) or because the
+// operand is a bound of the other (see impossibleOrdering) or because the
 // comparison stops a counting loop (see countingLoopMutantOp).
 func GenerateComparisonMutations(n ast.Node, fset *token.FileSet, content []byte, source rpt.Source) []m.Mutation {
 	return GenerateComparisonMutationsWith(n, fset, content, source, Facts{})
@@ -69,7 +69,7 @@ func GenerateComparisonMutationsWith(n ast.Node, fset *token.FileSet, content []
 	// The operator of the equivalent mutant of each rule; the first rule
 	// keeps a mutant that two hold for equivalent.
 	equivalent := map[token.Token]string{countingLoopMutantOp(expr, fset, content): RuleCountingLoop}
-	equivalent[equivalentMutantOp(expr, fset, content, facts)] = RuleMinimumOperand
+	equivalent[equivalentOpFor(expr.Op, impossibleOrdering(expr, fset, content, facts))] = RuleMinimumOperand
 
 	var mutations []m.Mutation
 
@@ -184,55 +184,34 @@ func getComparisonAlternatives(original token.Token) []token.Token {
 	return alternatives
 }
 
-// equivalentMutantOp returns the operator whose mutant of expr is equivalent to
-// expr because one operand is a minimum m of the other operand v, or
-// token.ILLEGAL. Nothing is below m, so "v == m" behaves as "v <= m",
-// "v != m" as "v > m", and the other way around; mirrored when m is on the
-// left.
-func equivalentMutantOp(expr *ast.BinaryExpr, fset *token.FileSet, content []byte, facts Facts) token.Token {
+// equivalentOpFor returns the comparison operator that differs from op only on
+// impossible orderings, or token.ILLEGAL when none does.
+func equivalentOpFor(op token.Token, impossible Orderings) token.Token {
+	for _, alt := range getComparisonAlternatives(op) {
+		if Differs(op, alt) == impossible {
+			return alt
+		}
+	}
+
+	return token.ILLEGAL
+}
+
+// impossibleOrdering returns the ordering between expr.X and expr.Y that
+// cannot occur because one operand is a minimum or maximum of the other, or 0.
+func impossibleOrdering(expr *ast.BinaryExpr, fset *token.FileSet, content []byte, facts Facts) Orderings {
 	switch {
-	case isMinimumOf(expr.Y, expr.X, fset, content, facts), isTypeBound(expr.Y, expr.X, minimumBound, content):
-		return equivalentOpWithMinimumRight(expr.Op)
-	case isMinimumOf(expr.X, expr.Y, fset, content, facts), isTypeBound(expr.X, expr.Y, minimumBound, content):
-		return equivalentOpWithMinimumLeft(expr.Op)
-	// Nothing is above a maximum, as nothing is below a minimum, so a maximum
-	// on one side reads like a minimum on the other.
-	case isTypeBound(expr.Y, expr.X, maximumBound, content), isRangeKeyMaximum(expr.Y, expr.X, fset, content, facts):
-		return equivalentOpWithMinimumLeft(expr.Op)
-	case isTypeBound(expr.X, expr.Y, maximumBound, content), isRangeKeyMaximum(expr.X, expr.Y, fset, content, facts):
-		return equivalentOpWithMinimumRight(expr.Op)
+	case isMinimumOf(expr.Y, expr.X, fset, content, facts),
+		isTypeBound(expr.Y, expr.X, minimumBound, content),
+		isTypeBound(expr.X, expr.Y, maximumBound, content),
+		isRangeKeyMaximum(expr.X, expr.Y, fset, content, facts):
+		return Less
+	case isMinimumOf(expr.X, expr.Y, fset, content, facts),
+		isTypeBound(expr.X, expr.Y, minimumBound, content),
+		isTypeBound(expr.Y, expr.X, maximumBound, content),
+		isRangeKeyMaximum(expr.Y, expr.X, fset, content, facts):
+		return Greater
 	default:
-		return token.ILLEGAL
-	}
-}
-
-func equivalentOpWithMinimumRight(op token.Token) token.Token {
-	switch op {
-	case token.EQL:
-		return token.LEQ
-	case token.NEQ:
-		return token.GTR
-	case token.GTR:
-		return token.NEQ
-	case token.LEQ:
-		return token.EQL
-	default:
-		return token.ILLEGAL
-	}
-}
-
-func equivalentOpWithMinimumLeft(op token.Token) token.Token {
-	switch op {
-	case token.EQL:
-		return token.GEQ
-	case token.NEQ:
-		return token.LSS
-	case token.LSS:
-		return token.NEQ
-	case token.GEQ:
-		return token.EQL
-	default:
-		return token.ILLEGAL
+		return 0
 	}
 }
 
