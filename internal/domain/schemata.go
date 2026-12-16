@@ -12,7 +12,6 @@ import (
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	pkg "gooze.dev/pkg/gooze/pkg"
-	rpt "gooze.dev/pkg/gooze/pkg/report"
 )
 
 // SchemataEnvVar activates one mutant in a compiled schemata test binary,
@@ -42,7 +41,7 @@ type schemataRunnerProvider interface {
 
 // schemataCache compiles one schemata test binary per package on demand. pkgs
 // is populated before workers start and never mutated while workers read it;
-// entry.once synchronizes each package build.
+// entry.once serializes each package build and entry.mu guards its lifecycle.
 type schemataCache struct {
 	fs     SourceFSAdapter
 	runner SchemataTestRunner
@@ -60,6 +59,7 @@ const (
 
 type pkgSchemata struct {
 	once      sync.Once
+	mu        sync.RWMutex
 	state     schemataState
 	pkgDir    string
 	compiled  CompiledPackage
@@ -177,21 +177,16 @@ func (c *schemataCache) prepare(ctx context.Context, mutation m.Mutation, timeou
 }
 
 func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, entry *pkgSchemata) {
-	defer func() { entry.byFile = nil }()
-
 	root, err := c.fs.FindProjectRoot(ctx, m.Path(sample.Source.Origin.FullPath))
 	if err != nil {
 		slog.Debug("Falling back to per-mutant overlay", "package", packageOf(sample.Source.Origin.ShortPath), "error", err)
-
-		entry.state = schemataClosed
+		entry.close()
 
 		return
 	}
 
 	originals := readPackageFiles(ctx, c.fs, entry.byFile)
-
-	excluded := map[string]bool{}
-	withLines := true
+	excluded, withLines := map[string]bool{}, true
 
 	for {
 		files, pkgName, byBase, included := rewritePackageFiles(entry, originals, excluded, withLines)
@@ -201,8 +196,9 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 
 		compiled, output, compileErr := c.runner.CompilePackage(ctx, string(root), entry.pkgDir, pkgName, files)
 		if compileErr == nil {
-			entry.compiled, entry.included = compiled, included
-			entry.state = schemataReady
+			entry.mu.Lock()
+			entry.compiled, entry.included, entry.byFile, entry.state = compiled, included, nil, schemataReady
+			entry.mu.Unlock()
 
 			slog.Info("Compiled package mutant schemata", "package", packageOf(sample.Source.Origin.ShortPath), "mutants", len(included))
 
@@ -227,7 +223,7 @@ func (c *schemataCache) buildPackage(ctx context.Context, sample m.Mutation, ent
 		withLines = true
 	}
 
-	entry.state = schemataClosed
+	entry.close()
 }
 
 func readPackageFiles(ctx context.Context, fs SourceFSAdapter, byFile map[string][]mutantEdit) map[string][]byte {
@@ -285,24 +281,36 @@ func (c *schemataCache) run(ctx context.Context, mutation m.Mutation) (m.Result,
 		return nil, false
 	}
 
-	switch entry.state {
-	case schemataReady:
-	default:
+	output, handled, testErr := entry.exec(ctx, mutation.ID, selectedTests(ctx))
+	if !handled {
 		return nil, false
 	}
 
-	if !entry.included[mutation.ID] {
-		return nil, false
-	}
-
-	if err := ctx.Err(); err != nil {
-		return resultForStatus(mutation, rpt.Timeout), true
-	}
-
-	output, testErr := entry.compiled.Run(ctx, mutation.ID, selectedTests(ctx))
 	status, killedBy := classifyMutantOutput(ctx, output, testErr, m.Path(mutation.Source.Origin.FullPath))
 
 	return resultForOutcome(mutation, status, killedBy), true
+}
+
+func (e *pkgSchemata) exec(ctx context.Context, mutantID string, tests []string) (string, bool, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	switch e.state {
+	case schemataReady:
+		if mutantID != "" && !e.included[mutantID] {
+			return "", false, nil
+		}
+
+		if err := ctx.Err(); err != nil {
+			return "", true, err
+		}
+
+		output, err := e.compiled.Run(ctx, mutantID, tests)
+
+		return output, true, err
+	default:
+		return "", false, nil
+	}
 }
 
 // finish releases a package's compiled binary once its last indexed mutant
@@ -330,12 +338,16 @@ func (c *schemataCache) Close() {
 }
 
 func (e *pkgSchemata) close() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
 	switch e.state {
 	case schemataReady:
 		_ = e.compiled.Close()
 	default:
 	}
 
+	e.compiled = nil
 	e.byFile = nil
 	e.state = schemataClosed
 }
@@ -367,11 +379,8 @@ func (c *schemataCache) checkTests(ctx context.Context, mutation m.Mutation, fal
 			return failingTestsError(ctx, mutation, "", err)
 		}
 
-		switch entry.state {
-		case schemataReady:
-			output, err := entry.compiled.Run(ctx, "", nil)
+		if output, handled, err := entry.exec(ctx, "", nil); handled {
 			return failingTestsError(ctx, mutation, output, err)
-		default:
 		}
 	}
 
