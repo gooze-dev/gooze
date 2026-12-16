@@ -71,22 +71,23 @@ func GenerateComparisonMutationsWith(n ast.Node, fset *token.FileSet, content []
 	equivalent := map[token.Token]string{countingLoopMutantOp(expr, fset, content): RuleCountingLoop}
 	equivalent[equivalentOpFor(expr.Op, impossibleOrdering(expr, fset, content, facts))] = RuleMinimumOperand
 
-	var mutations []m.Mutation
+	var alts []token.Token
 
 	for _, op := range getComparisonAlternatives(expr.Op) {
-		rule, isEquivalent := equivalent[op]
-		if isEquivalent && !facts.Equivalent {
+		if _, isEquivalent := equivalent[op]; isEquivalent && !facts.Equivalent {
 			continue
 		}
 
-		generated := generateBinaryExprMutations(n, fset, content, source, mgen.Comparison, isComparisonOp, func(token.Token) []token.Token { return []token.Token{op} })
-		for i := range generated {
-			if isEquivalent {
-				generated[i].Equivalent = &m.Equivalent{Rule: rule}
-			}
-		}
+		alts = append(alts, op)
+	}
 
-		mutations = append(mutations, generated...)
+	kept := viableOps(expr, alts)
+	mutations := generateBinaryExprMutations(n, fset, content, source, mgen.Comparison, isComparisonOp, func(token.Token) []token.Token { return kept })
+
+	for i := range mutations {
+		if rule, ok := equivalent[kept[i]]; ok {
+			mutations[i].Equivalent = &m.Equivalent{Rule: rule}
+		}
 	}
 
 	return mutations
