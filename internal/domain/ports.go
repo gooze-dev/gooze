@@ -77,6 +77,35 @@ type Span struct {
 	Start, End int
 }
 
+// BoundKind is the ordering between a comparison's operands that cannot occur
+// because one operand is a type bound of the other.
+type BoundKind uint8
+
+const (
+	// BoundNone means neither ordering is ruled out by a type bound.
+	BoundNone BoundKind = iota
+	// BoundLess means X < Y cannot occur.
+	BoundLess
+	// BoundGreater means X > Y cannot occur.
+	BoundGreater
+)
+
+// ComparisonFacts holds what go/types proves about a file's expressions for
+// the comparison mutagen.
+type ComparisonFacts struct {
+	// NonNegative holds the spans of expressions go/types proves are never
+	// negative: unsigned integers and standard-library functions/methods
+	// documented as non-negative.
+	NonNegative map[Span]bool
+	// ShadowedLenCap holds the spans of calls named len or cap that go/types
+	// does not resolve to Go's predeclared built-in (e.g. shadowed in another
+	// file of the package).
+	ShadowedLenCap map[Span]bool
+	// TypeBounds holds, by comparison span, the ordering ruled out because one
+	// operand is a math.Min*/Max* bound of the other's exact integer type.
+	TypeBounds map[Span]BoundKind
+}
+
 // ExprTypes knows the types of a package's expressions.
 type ExprTypes interface {
 	// StringExprs returns the spans of the expressions in file whose type is
@@ -109,6 +138,9 @@ type ExprTypes interface {
 	// ConstantValues returns, by span, the values of the named constants of
 	// file that are case values or composite keys.
 	ConstantValues(ctx context.Context, file string) map[Span]constant.Value
+	// ComparisonFacts returns what type checking proves about file's
+	// expressions for the comparison mutagen.
+	ComparisonFacts(ctx context.Context, file string) ComparisonFacts
 }
 
 // GoFileAdapter encapsulates Go-specific parsing and scope-detection logic so

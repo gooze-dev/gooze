@@ -198,58 +198,31 @@ func TestGetComparisonAlternatives(t *testing.T) {
 func TestGenerateComparisonMutations_SkipsEquivalentMutantsAgainstTypeBounds(t *testing.T) {
 	tests := []struct {
 		name    string
-		decl    string // of v, inside f; "" uses the parameter v int64
-		x, y    string
-		op      string
+		x, op   string
+		y       string
+		bound   Orderings
 		skipped string // the equivalent mutant; "" keeps all five
 	}{
-		// Minimum on the right.
-		{name: "== min", x: "v", op: "==", y: "math.MinInt64", skipped: "v <= math.MinInt64"},
-		{name: "!= min", x: "v", op: "!=", y: "math.MinInt64", skipped: "v > math.MinInt64"},
-		{name: "> min", x: "v", op: ">", y: "math.MinInt64", skipped: "v != math.MinInt64"},
-		{name: "<= min", x: "v", op: "<=", y: "math.MinInt64", skipped: "v == math.MinInt64"},
-		// Minimum on the left.
-		{name: "min ==", x: "math.MinInt64", op: "==", y: "v", skipped: "math.MinInt64 >= v"},
-		{name: "min <", x: "math.MinInt64", op: "<", y: "v", skipped: "math.MinInt64 != v"},
-		// Maximum on the right.
-		{name: "== max", x: "v", op: "==", y: "math.MaxInt64", skipped: "v >= math.MaxInt64"},
-		{name: "!= max", x: "v", op: "!=", y: "math.MaxInt64", skipped: "v < math.MaxInt64"},
-		{name: "< max", x: "v", op: "<", y: "math.MaxInt64", skipped: "v != math.MaxInt64"},
-		{name: ">= max", x: "v", op: ">=", y: "math.MaxInt64", skipped: "v == math.MaxInt64"},
-		// Maximum on the left.
-		{name: "max ==", x: "math.MaxInt64", op: "==", y: "v", skipped: "math.MaxInt64 <= v"},
-		{name: "max >", x: "math.MaxInt64", op: ">", y: "v", skipped: "math.MaxInt64 != v"},
-		// The other operators have no equivalent mutant.
-		{name: "< min", x: "v", op: "<", y: "math.MinInt64"},
-		{name: "> max", x: "v", op: ">", y: "math.MaxInt64"},
-		// Other integer types.
-		{name: "var int8", decl: "var w int8", x: "w", op: "==", y: "math.MinInt8", skipped: "w <= math.MinInt8"},
-		{name: "var int", decl: "var w int", x: "w", op: "==", y: "math.MaxInt", skipped: "w >= math.MaxInt"},
-		{name: "var uint16", decl: "var w uint16", x: "w", op: "==", y: "math.MaxUint16", skipped: "w >= math.MaxUint16"},
-		// A constant inside the variable's range isn't a bound.
-		{name: "wider variable, min", x: "v", op: "==", y: "math.MinInt32"},
-		{name: "wider variable, max", x: "v", op: "==", y: "math.MaxInt32"},
-		{name: "unsigned, max of signed", decl: "var w uint64", x: "w", op: "==", y: "math.MaxInt64"},
-		// The variable's type isn't known to be that integer.
-		{name: "float", decl: "var w float64", x: "w", op: "==", y: "math.MinInt64"},
-		{name: "defined from a call", decl: "w := g()", x: "w", op: "==", y: "math.MinInt64"},
-		{name: "a type named int64", decl: "type int64 float64\n\tvar w int64", x: "w", op: "==", y: "math.MinInt64"},
-		{name: "an alias, whose bound math names after another type", decl: "var w byte", x: "w", op: "==", y: "math.MaxUint8"},
-		{name: "a type math has no such constant for", decl: "var w string", x: "w", op: "==", y: "math.Maxstring"},
-		{name: "a call", x: "g()", op: "==", y: "math.MinInt64"},
-		// Not math's constant.
-		{name: "other package", x: "v", op: "==", y: "other.MinInt64"},
-		{name: "package sorting after math", x: "v", op: "==", y: "limits.MinInt64"},
-		{name: "local named math", decl: "math := s{}", x: "v", op: "==", y: "math.MinInt64"},
-		{name: "not a selector", x: "v", op: "==", y: "limit"},
-		{name: "method of a call", x: "v", op: "==", y: "g().MinInt64"},
+		// Less impossible (minimum on right or maximum on left).
+		{name: "== min", x: "v", op: "==", y: "math.MinInt64", bound: Less, skipped: "v <= math.MinInt64"},
+		{name: "!= min", x: "v", op: "!=", y: "math.MinInt64", bound: Less, skipped: "v > math.MinInt64"},
+		{name: "> min", x: "v", op: ">", y: "math.MinInt64", bound: Less, skipped: "v != math.MinInt64"},
+		{name: "<= min", x: "v", op: "<=", y: "math.MinInt64", bound: Less, skipped: "v == math.MinInt64"},
+		{name: "< min", x: "v", op: "<", y: "math.MinInt64", bound: Less},
+		// Greater impossible (minimum on left or maximum on right).
+		{name: "== max", x: "v", op: "==", y: "math.MaxInt64", bound: Greater, skipped: "v >= math.MaxInt64"},
+		{name: "!= max", x: "v", op: "!=", y: "math.MaxInt64", bound: Greater, skipped: "v < math.MaxInt64"},
+		{name: "< max", x: "v", op: "<", y: "math.MaxInt64", bound: Greater, skipped: "v != math.MaxInt64"},
+		{name: ">= max", x: "v", op: ">=", y: "math.MaxInt64", bound: Greater, skipped: "v == math.MaxInt64"},
+		{name: "> max", x: "v", op: ">", y: "math.MaxInt64", bound: Greater},
+		// No bound known.
+		{name: "no bound", x: "v", op: "==", y: "math.MinInt32"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			expr := tt.x + " " + tt.op + " " + tt.y
-			src := "package p\n\nimport (\n\t\"math\"\n\t\"example.com/other\"\n\t\"sync/limits\"\n)\n\nfunc f(v int64) bool {\n\t" +
-				tt.decl + "\n\treturn " + expr + "\n}\n"
+			src := "package p\n\nimport \"math\"\n\nfunc f(v int64) bool {\n\treturn " + expr + "\n}\n"
 
 			fset := token.NewFileSet()
 
@@ -258,8 +231,13 @@ func TestGenerateComparisonMutations_SkipsEquivalentMutantsAgainstTypeBounds(t *
 				t.Fatal(err)
 			}
 
+			facts := Facts{Index: NewFileIndex(file), TypeBounds: map[[2]int]Orderings{}}
+			if tt.bound != 0 {
+				start := strings.Index(src, expr)
+				facts.TypeBounds[[2]int{start, start + len(expr)}] = tt.bound
+			}
+
 			var mutations []m.Mutation
-			facts := Facts{Index: NewFileIndex(file)}
 
 			ast.Inspect(file, func(n ast.Node) bool {
 				mutations = append(mutations, GenerateComparisonMutationsWith(n, fset, []byte(src), rpt.Source{}, facts)...)
@@ -282,6 +260,74 @@ func TestGenerateComparisonMutations_SkipsEquivalentMutantsAgainstTypeBounds(t *
 			}
 		})
 	}
+}
+
+func TestGenerateComparisonMutations_TypedFactsAuthoritativeForLenAndNonNegative(t *testing.T) {
+	const src = `package p
+
+func f(s []int, u int) bool {
+	for i := 0; i < len(s); i++ {
+	}
+	n := count()
+	n++
+	return len(s) > 0 && u > 0 && n > 0
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	require.NoError(t, err)
+
+	spanOf := func(sub string) [2]int {
+		i := strings.Index(src, sub)
+		require.GreaterOrEqual(t, i, 0, sub)
+
+		return [2]int{i, i + len(sub)}
+	}
+
+	firstLen := spanOf("len(s)")
+	secondLenStart := strings.LastIndex(src, "len(s)")
+	secondLen := [2]int{secondLenStart, secondLenStart + len("len(s)")}
+
+	// ShadowedLenCap marks len(s) as shadowed in another file, so no equivalent
+	// mutants are skipped for it.
+	shadowedFacts := Facts{
+		Index:          NewFileIndex(file),
+		ShadowedLenCap: map[[2]int]bool{firstLen: true, secondLen: true},
+	}
+
+	var shadowed []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		for _, mut := range GenerateComparisonMutationsWith(n, fset, []byte(src), rpt.Source{}, shadowedFacts) {
+			shadowed = append(shadowed, string(mut.MutatedCode))
+		}
+
+		return true
+	})
+	assert.True(t, slices.ContainsFunc(shadowed, func(s string) bool { return strings.Contains(s, "i != len(s)") }))
+	assert.True(t, slices.ContainsFunc(shadowed, func(s string) bool { return strings.Contains(s, "len(s) != 0") }))
+
+	// Without ShadowedLenCap, len(s) is built-in and NonNegative covers u and count().
+	uStart := strings.Index(src, "u > 0")
+	typedFacts := Facts{
+		Index: NewFileIndex(file),
+		NonNegative: map[[2]int]bool{
+			spanOf("count()"):    true,
+			{uStart, uStart + 1}: true,
+		},
+	}
+
+	var typed []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		for _, mut := range GenerateComparisonMutationsWith(n, fset, []byte(src), rpt.Source{}, typedFacts) {
+			typed = append(typed, string(mut.MutatedCode))
+		}
+
+		return true
+	})
+	assert.False(t, slices.ContainsFunc(typed, func(s string) bool { return strings.Contains(s, "i != len(s)") }))
+	assert.False(t, slices.ContainsFunc(typed, func(s string) bool { return strings.Contains(s, "len(s) != 0") }))
+	assert.False(t, slices.ContainsFunc(typed, func(s string) bool { return strings.Contains(s, "u != 0") }))
+	assert.False(t, slices.ContainsFunc(typed, func(s string) bool { return strings.Contains(s, "n != 0") }))
 }
 
 // rangeKeyMutants returns the conditions the comparison mutants of body turn
