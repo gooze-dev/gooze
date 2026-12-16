@@ -32,6 +32,10 @@ func TestIdentifiers(t *testing.T) {
 	names := identifiers([]byte(`if true { return x + strings.ToUpper("r") + y.f }`))
 
 	assert.Equal(t, map[string]bool{"true": true, "x": true, "strings": true, "ToUpper": true, "y": true, "f": true}, names)
+
+	assert.Equal(t, map[string]bool{"x": true}, identifiers([]byte("x")), "one byte, one identifier")
+	assert.Equal(t, map[string]bool{"a": true, "b": true}, identifiers([]byte("a\n// c\nb")), "around a comment, up to the last byte")
+	assert.Empty(t, identifiers(nil), "nothing to scan")
 }
 
 func TestReadIndex_RemovesLastRead(t *testing.T) {
