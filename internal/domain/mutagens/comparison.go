@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -309,15 +310,20 @@ func declaredPredeclaredType(ident *ast.Ident) string {
 	return ""
 }
 
-func isLenOrCapCall(e ast.Expr) bool {
+// builtinArg returns the single argument of e when e is a call to one of the
+// named predeclared built-ins (not shadowed in the file), or nil.
+func builtinArg(e ast.Expr, names ...string) ast.Expr {
 	call, ok := e.(*ast.CallExpr)
-	if !ok {
-		return false
+	if !ok || len(call.Args) != 1 {
+		return nil
 	}
 
 	ident, ok := call.Fun.(*ast.Ident)
+	if !ok || ident.Obj != nil || !slices.Contains(names, ident.Name) {
+		return nil
+	}
 
-	return ok && (ident.Name == "len" || ident.Name == "cap")
+	return call.Args[0]
 }
 
 // isNonNegative reports whether e is never negative, judged from the syntax
@@ -327,7 +333,7 @@ func isLenOrCapCall(e ast.Expr) bool {
 func isNonNegative(e ast.Expr, fset *token.FileSet, content []byte, facts Facts) bool {
 	switch v := e.(type) {
 	case *ast.CallExpr:
-		return isLenOrCapCall(v) || isNonNegativeCall(v, content)
+		return isNonNegativeCall(v, content)
 	case *ast.Ident:
 		_, key := rangeKey(v, fset, content, facts)
 
@@ -386,10 +392,15 @@ var constructors = map[[2]string]string{
 	{pkgFlag, "NewFlagSet"}:       typeFlagSet,
 }
 
-// isNonNegativeCall reports whether call is a function in nonNegativeFuncs or
-// a method in nonNegativeMethods on a variable whose declared type is visible
-// in the file (see declaredType); a field's type isn't looked up.
+// isNonNegativeCall reports whether call is a built-in len or cap call, a
+// function in nonNegativeFuncs, or a method in nonNegativeMethods on a
+// variable whose declared type is visible in the file (see declaredType); a
+// field's type isn't looked up.
 func isNonNegativeCall(call *ast.CallExpr, content []byte) bool {
+	if builtinArg(call, "len", "cap") != nil {
+		return true
+	}
+
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
@@ -583,23 +594,9 @@ func isLenOf(bound ast.Expr, x *ast.Ident) bool {
 		return false
 	}
 
-	// The predeclared len takes one argument.
-	call, ok := minus.X.(*ast.CallExpr)
-	if !ok || !isPredeclaredIdent(call.Fun, "len") {
-		return false
-	}
-
-	arg, ok := call.Args[0].(*ast.Ident)
+	arg, ok := builtinArg(minus.X, "len").(*ast.Ident)
 
 	return ok && arg.Obj == x.Obj
-}
-
-// isPredeclaredIdent reports whether e is the predeclared identifier name,
-// not a declaration of the file that shadows it.
-func isPredeclaredIdent(e ast.Expr, name string) bool {
-	ident, ok := e.(*ast.Ident)
-
-	return ok && ident.Name == name && ident.Obj == nil
 }
 
 // isNonNegativeVar reports whether ident is never negative: a variable or
@@ -643,7 +640,7 @@ func isNonNegativeStart(value ast.Expr, content []byte) bool {
 	case *ast.BasicLit:
 		return true
 	case *ast.CallExpr:
-		return isLenOrCapCall(v) || isNonNegativeCall(v, content)
+		return isNonNegativeCall(v, content)
 	default:
 		return false
 	}
@@ -1030,12 +1027,7 @@ func isStableBound(bound ast.Expr, fset *token.FileSet, content []byte) bool {
 	case *ast.BasicLit:
 		return true
 	case *ast.CallExpr:
-		if !isLenOrCapCall(b) {
-			return false
-		}
-
-		// len and cap take exactly one argument.
-		arg, ok := b.Args[0].(*ast.Ident)
+		arg, ok := builtinArg(b, "len", "cap").(*ast.Ident)
 		if !ok || arg.Obj == nil {
 			return false
 		}

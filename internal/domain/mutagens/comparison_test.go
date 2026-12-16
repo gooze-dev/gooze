@@ -106,13 +106,31 @@ func TestGenerateComparisonMutations(t *testing.T) {
 	}
 }
 
-func TestIsLenOrCapCall(t *testing.T) {
-	if isLenOrCapCall(ast.NewIdent("len")) {
-		t.Error("an identifier isn't a call")
+func TestBuiltinArg(t *testing.T) {
+	x := ast.NewIdent("x")
+
+	tests := []struct {
+		name string
+		expr ast.Expr
+		want ast.Expr
+	}{
+		{"not a call", ast.NewIdent("len"), nil},
+		{"cap(x)", &ast.CallExpr{Fun: ast.NewIdent("cap"), Args: []ast.Expr{x}}, x},
+		{"len(x)", &ast.CallExpr{Fun: ast.NewIdent("len"), Args: []ast.Expr{x}}, x},
+		{"zero-arg len", &ast.CallExpr{Fun: ast.NewIdent("len")}, nil},
+		{"zero-arg cap", &ast.CallExpr{Fun: ast.NewIdent("cap")}, nil},
+		{"two-arg len", &ast.CallExpr{Fun: ast.NewIdent("len"), Args: []ast.Expr{x, ast.NewIdent("y")}}, nil},
+		{"shadowed len", &ast.CallExpr{Fun: &ast.Ident{Name: "len", Obj: ast.NewObj(ast.Var, "len")}, Args: []ast.Expr{x}}, nil},
+		{"shadowed cap", &ast.CallExpr{Fun: &ast.Ident{Name: "cap", Obj: ast.NewObj(ast.Var, "cap")}, Args: []ast.Expr{x}}, nil},
+		{"selector call", &ast.CallExpr{Fun: &ast.SelectorExpr{X: ast.NewIdent("pkg"), Sel: ast.NewIdent("len")}, Args: []ast.Expr{x}}, nil},
 	}
 
-	if !isLenOrCapCall(&ast.CallExpr{Fun: ast.NewIdent("cap")}) {
-		t.Error("cap(x) is a len or cap call")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := builtinArg(tt.expr, "len", "cap"); got != tt.want {
+				t.Errorf("builtinArg(%s) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -407,6 +425,18 @@ func TestGenerateComparisonMutations_RangeKeys(t *testing.T) {
 		"another builtin": {
 			body: "for i := range xs {\nif i < min(xs)-1 {}\n}", indexed: []string{"xs"},
 			has: []string{"i != min(xs)-1"},
+		},
+		"shadowed len with zero arguments": {
+			body: "for i := range xs {\nif i < len()-1 {}\n}", indexed: []string{"xs"},
+			has: []string{"i != len()-1"},
+		},
+		"shadowed len with two arguments": {
+			body: "for i := range xs {\nif i < len(xs, ys)-1 {}\n}", indexed: []string{"xs"},
+			has: []string{"i != len(xs, ys)-1"},
+		},
+		"locally shadowed len with zero arguments": {
+			body: "len := func() int { return 5 }\nfor i := range xs {\nif i < len()-1 {}\n}", indexed: []string{"xs"},
+			has: []string{"i != len()-1"},
 		},
 		"nested keys": {
 			body: "for i := range xs {\nfor j := range ys {\nif i == 0 && j == 0 {}\n}\n}", indexed: []string{"xs", "ys"},
