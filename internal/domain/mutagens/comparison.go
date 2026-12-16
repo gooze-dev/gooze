@@ -1,15 +1,12 @@
 package mutagens
 
 import (
-	"bytes"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	m "gooze.dev/pkg/gooze/internal/model"
 	mgen "gooze.dev/pkg/gooze/pkg/mutagen"
@@ -31,6 +28,8 @@ type Facts struct {
 	// gives keys in [0, len) over: slices, arrays, pointers to arrays,
 	// strings and integers. A map's keys can be negative.
 	Indexed map[[2]int]bool
+	// Index holds the per-file AST index built once for comparison rules.
+	Index *FileIndex
 	// Equivalent generates the mutants the rules hold for equivalent too,
 	// each with its Equivalent set, instead of leaving them out.
 	Equivalent bool
@@ -66,10 +65,14 @@ func GenerateComparisonMutationsWith(n ast.Node, fset *token.FileSet, content []
 		return nil
 	}
 
+	if facts.Index == nil {
+		return generateBinaryExprMutations(n, fset, content, source, mgen.Comparison, isComparisonOp, getComparisonAlternatives)
+	}
+
 	// The operator of the equivalent mutant of each rule; the first rule
 	// keeps a mutant that two hold for equivalent.
-	equivalent := map[token.Token]string{countingLoopMutantOp(expr, fset, content): RuleCountingLoop}
-	equivalent[equivalentOpFor(expr.Op, impossibleOrdering(expr, fset, content, facts))] = RuleMinimumOperand
+	equivalent := map[token.Token]string{countingLoopMutantOp(expr, facts.Index): RuleCountingLoop}
+	equivalent[equivalentOpFor(expr.Op, impossibleOrdering(expr, fset, facts))] = RuleMinimumOperand
 
 	var alts []token.Token
 
@@ -199,17 +202,17 @@ func equivalentOpFor(op token.Token, impossible Orderings) token.Token {
 
 // impossibleOrdering returns the ordering between expr.X and expr.Y that
 // cannot occur because one operand is a minimum or maximum of the other, or 0.
-func impossibleOrdering(expr *ast.BinaryExpr, fset *token.FileSet, content []byte, facts Facts) Orderings {
+func impossibleOrdering(expr *ast.BinaryExpr, fset *token.FileSet, facts Facts) Orderings {
 	switch {
-	case isMinimumOf(expr.Y, expr.X, fset, content, facts),
-		isTypeBound(expr.Y, expr.X, minimumBound, content),
-		isTypeBound(expr.X, expr.Y, maximumBound, content),
-		isRangeKeyMaximum(expr.X, expr.Y, fset, content, facts):
+	case isMinimumOf(expr.Y, expr.X, fset, facts),
+		isTypeBound(expr.Y, expr.X, minimumBound, facts.Index),
+		isTypeBound(expr.X, expr.Y, maximumBound, facts.Index),
+		isRangeKeyMaximum(expr.X, expr.Y, fset, facts):
 		return Less
-	case isMinimumOf(expr.X, expr.Y, fset, content, facts),
-		isTypeBound(expr.X, expr.Y, minimumBound, content),
-		isTypeBound(expr.Y, expr.X, maximumBound, content),
-		isRangeKeyMaximum(expr.Y, expr.X, fset, content, facts):
+	case isMinimumOf(expr.X, expr.Y, fset, facts),
+		isTypeBound(expr.X, expr.Y, minimumBound, facts.Index),
+		isTypeBound(expr.Y, expr.X, maximumBound, facts.Index),
+		isRangeKeyMaximum(expr.Y, expr.X, fset, facts):
 		return Greater
 	default:
 		return 0
@@ -218,8 +221,8 @@ func impossibleOrdering(expr *ast.BinaryExpr, fset *token.FileSet, content []byt
 
 // isMinimumOf reports whether minimum is a literal no value of v can be below:
 // the empty string, or 0 compared with a value that is never negative (see
-// isNonNegative). v was parsed from content with fset.
-func isMinimumOf(minimum, v ast.Expr, fset *token.FileSet, content []byte, facts Facts) bool {
+// isNonNegative).
+func isMinimumOf(minimum, v ast.Expr, fset *token.FileSet, facts Facts) bool {
 	lit, ok := minimum.(*ast.BasicLit)
 	if !ok {
 		return false
@@ -230,7 +233,7 @@ func isMinimumOf(minimum, v ast.Expr, fset *token.FileSet, content []byte, facts
 		return lit.Value == `""` || lit.Value == "``"
 	case token.INT:
 		// Equivalent mutants: no integer literal sorts before "0".
-		return lit.Value == "0" && isNonNegative(v, fset, content, facts) //gooze:ignore comparison
+		return lit.Value == "0" && isNonNegative(v, fset, facts) //gooze:ignore comparison
 	default:
 		return false
 	}
@@ -250,14 +253,14 @@ var integerType = regexp.MustCompile(`^u?int(8|16|32|64)?$`)
 // or highest value (by prefix) of the integer type v is declared with. A constant
 // of another type may be inside v's range, so v's type has to be known: it is
 // read from the declaration of a parameter or var.
-func isTypeBound(bound, v ast.Expr, prefix string, content []byte) bool {
+func isTypeBound(bound, v ast.Expr, prefix string, idx *FileIndex) bool {
 	sel, ok := bound.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
 
 	pkg, ok := sel.X.(*ast.Ident)
-	if !ok || pkg.Obj != nil || fileImports(content)[pkg.Name] != "math" {
+	if !ok || pkg.Obj != nil || idx.imports[pkg.Name] != "math" {
 		return false
 	}
 
@@ -310,14 +313,14 @@ func builtinArg(e ast.Expr, names ...string) ast.Expr {
 // and facts: a len or cap call, a call the standard library documents as
 // never negative (see nonNegativeFuncs and nonNegativeMethods), a variable
 // that can't be negative (see isNonNegativeVar) or a range key (see rangeKey).
-func isNonNegative(e ast.Expr, fset *token.FileSet, content []byte, facts Facts) bool {
+func isNonNegative(e ast.Expr, fset *token.FileSet, facts Facts) bool {
 	switch v := e.(type) {
 	case *ast.CallExpr:
-		return isNonNegativeCall(v, content)
+		return isNonNegativeCall(v, facts.Index)
 	case *ast.Ident:
-		_, key := rangeKey(v, fset, content, facts)
+		_, key := rangeKey(v, fset, facts)
 
-		return key || isNonNegativeVar(v, fset, content)
+		return key || isNonNegativeVar(v, facts.Index)
 	default:
 		return false
 	}
@@ -376,7 +379,7 @@ var constructors = map[[2]string]string{
 // function in nonNegativeFuncs, or a method in nonNegativeMethods on a
 // variable whose declared type is visible in the file (see declaredType); a
 // field's type isn't looked up.
-func isNonNegativeCall(call *ast.CallExpr, content []byte) bool {
+func isNonNegativeCall(call *ast.CallExpr, idx *FileIndex) bool {
 	if builtinArg(call, "len", "cap") != nil {
 		return true
 	}
@@ -391,14 +394,12 @@ func isNonNegativeCall(call *ast.CallExpr, content []byte) bool {
 		return false
 	}
 
-	imports := fileImports(content)
-
 	// A package name isn't resolved to a declaration in the file.
 	if x.Obj == nil {
-		return nonNegativeFuncs[[2]string{imports[x.Name], sel.Sel.Name}]
+		return nonNegativeFuncs[[2]string{idx.imports[x.Name], sel.Sel.Name}]
 	}
 
-	return nonNegativeMethods[[2]string{declaredType(x, imports), sel.Sel.Name}]
+	return nonNegativeMethods[[2]string{declaredType(x, idx.imports), sel.Sel.Name}]
 }
 
 // declaredType returns the standard-library type of the variable ident, as
@@ -459,12 +460,29 @@ func qualifiedType(t ast.Expr, imports map[string]string) string {
 	return imports[pkg.Name] + "." + sel.Sel.Name
 }
 
-// fileImports returns the import path of each package name content imports;
-// a renamed import is listed under its new name, and a blank or dot import
-// under none.
-func fileImports(content []byte) map[string]string {
-	file, _ := reparse(content)
-	imports := map[string]string{}
+type writeKey struct {
+	decl ast.Node
+	name string
+}
+
+// FileIndex holds per-file information built in one pass over an *ast.File so
+// comparison checks run without re-parsing or repeated full-file walks.
+type FileIndex struct {
+	imports      map[string]string
+	packageLevel map[*ast.ValueSpec]bool
+	writes       map[writeKey][]ast.Node
+	loops        map[*ast.BinaryExpr]*ast.ForStmt
+}
+
+// NewFileIndex indexes file's imports, package-level specs, variable writes,
+// and for-loop condition conjuncts in a single pass.
+func NewFileIndex(file *ast.File) *FileIndex {
+	idx := &FileIndex{
+		imports:      map[string]string{},
+		packageLevel: map[*ast.ValueSpec]bool{},
+		writes:       map[writeKey][]ast.Node{},
+		loops:        map[*ast.BinaryExpr]*ast.ForStmt{},
+	}
 
 	for _, spec := range file.Imports {
 		path, _ := strconv.Unquote(spec.Path.Value)
@@ -474,22 +492,62 @@ func fileImports(content []byte) map[string]string {
 			name = spec.Name.Name
 		}
 
-		imports[name] = path
+		idx.imports[name] = path
 	}
 
-	return imports
+	for _, decl := range file.Decls {
+		if gen, ok := decl.(*ast.GenDecl); ok {
+			for _, spec := range gen.Specs {
+				if vs, ok := spec.(*ast.ValueSpec); ok {
+					idx.packageLevel[vs] = true
+				}
+			}
+		}
+	}
+
+	ast.Inspect(file, idx.visit)
+
+	return idx
+}
+
+func (idx *FileIndex) visit(n ast.Node) bool {
+	if f, ok := n.(*ast.ForStmt); ok {
+		for _, c := range conjuncts(f.Cond) {
+			idx.loops[c] = f
+		}
+	}
+
+	for _, target := range writeTargets(n) {
+		ident, ok := target.(*ast.Ident)
+		if !ok || ident.Obj == nil {
+			continue
+		}
+
+		if decl, ok := ident.Obj.Decl.(ast.Node); ok && n != decl {
+			k := writeKey{decl: decl, name: ident.Name}
+			idx.writes[k] = append(idx.writes[k], n)
+		}
+	}
+
+	return true
+}
+
+func (idx *FileIndex) writesOf(ident *ast.Ident) []ast.Node {
+	decl, _ := ident.Obj.Decl.(ast.Node)
+
+	return idx.writes[writeKey{decl: decl, name: ident.Name}]
 }
 
 // rangeKey returns the expression ident ranges over when ident is the key a
 // range clause defines over an indexed expression (see Facts) and nothing else
 // writes it: the key is then in [0, len).
-func rangeKey(ident *ast.Ident, fset *token.FileSet, content []byte, facts Facts) (ast.Expr, bool) {
-	decl, over, ok := rangeClause(ident)
+func rangeKey(ident *ast.Ident, fset *token.FileSet, facts Facts) (ast.Expr, bool) {
+	over, ok := rangeClause(ident)
 	if !ok || !facts.isIndexed(fset, over) {
 		return nil, false
 	}
 
-	for _, write := range writesAfterDefinition(fset, content, decl, ident.Name) {
+	for _, write := range facts.Index.writesOf(ident) {
 		if r, ok := write.(*ast.RangeStmt); !ok || !definesKey(r) {
 			return nil, false
 		}
@@ -511,22 +569,22 @@ func definesKey(r *ast.RangeStmt) bool {
 	return ok && decl.Lhs[0] == r.Key
 }
 
-// rangeClause returns the declaration of ident and the expression it ranges
-// over when ident is the key of a range clause. The parser declares range
-// keys with an assignment from "range x".
-func rangeClause(ident *ast.Ident) (*ast.AssignStmt, ast.Expr, bool) {
+// rangeClause returns the expression ident ranges over when ident is the key of
+// a range clause. The parser declares range keys with an assignment from
+// "range x".
+func rangeClause(ident *ast.Ident) (ast.Expr, bool) {
 	if ident.Obj == nil {
-		return nil, nil, false
+		return nil, false
 	}
 
 	decl, ok := ident.Obj.Decl.(*ast.AssignStmt)
 	if !ok {
-		return nil, nil, false
+		return nil, false
 	}
 
 	over, ok := decl.Rhs[0].(*ast.UnaryExpr)
 	if !ok {
-		return nil, nil, false
+		return nil, false
 	}
 
 	// A switch, not over.Op != token.RANGE, which would add equivalent < and >
@@ -534,24 +592,24 @@ func rangeClause(ident *ast.Ident) (*ast.AssignStmt, ast.Expr, bool) {
 	switch over.Op {
 	case token.RANGE:
 	default:
-		return nil, nil, false
+		return nil, false
 	}
 
 	key, ok := decl.Lhs[0].(*ast.Ident)
 
-	return decl, over.X, ok && key.Name == ident.Name
+	return over.X, ok && key.Name == ident.Name
 }
 
 // isRangeKeyMaximum reports whether bound is len(x)-1 for a range key v over
 // x (see rangeKey), the largest key, and nothing writes x after it is
 // declared, so its length stays the one the range started with.
-func isRangeKeyMaximum(bound, v ast.Expr, fset *token.FileSet, content []byte, facts Facts) bool {
+func isRangeKeyMaximum(bound, v ast.Expr, fset *token.FileSet, facts Facts) bool {
 	key, ok := v.(*ast.Ident)
 	if !ok {
 		return false
 	}
 
-	over, ok := rangeKey(key, fset, content, facts)
+	over, ok := rangeKey(key, fset, facts)
 	if !ok {
 		return false
 	}
@@ -561,9 +619,7 @@ func isRangeKeyMaximum(bound, v ast.Expr, fset *token.FileSet, content []byte, f
 		return false
 	}
 
-	decl, ok := x.Obj.Decl.(ast.Node)
-
-	return ok && len(writesAfterDefinition(fset, content, decl, x.Name)) == 0
+	return len(facts.Index.writesOf(x)) == 0
 }
 
 // isLenOf reports whether bound is len(x)-1. A cap can be more than the
@@ -582,7 +638,7 @@ func isLenOf(bound ast.Expr, x *ast.Ident) bool {
 // isNonNegativeVar reports whether ident is never negative: a variable or
 // constant declared with an unsigned type, or a local variable that starts
 // non-negative and is only ever increased (see isOnlyIncreased).
-func isNonNegativeVar(ident *ast.Ident, fset *token.FileSet, content []byte) bool {
+func isNonNegativeVar(ident *ast.Ident, idx *FileIndex) bool {
 	if ident.Obj == nil {
 		return false
 	}
@@ -591,36 +647,36 @@ func isNonNegativeVar(ident *ast.Ident, fset *token.FileSet, content []byte) boo
 	case *ast.Field:
 		return isUnsignedType(decl.Type)
 	case *ast.ValueSpec:
-		return isUnsignedType(decl.Type) || isNonNegativeLocalVar(decl, ident.Name, fset, content)
+		return isUnsignedType(decl.Type) || isNonNegativeLocalVar(decl, ident, idx)
 	case *ast.AssignStmt:
 		value := definedValue(decl, ident.Name)
 
-		return value != nil && isNonNegativeStart(value, content) && isOnlyIncreased(fset, content, decl, ident.Name)
+		return value != nil && isNonNegativeStart(value, idx) && isOnlyIncreased(ident, idx)
 	default:
 		return false
 	}
 }
 
-// isNonNegativeLocalVar reports whether the variable name that the var spec
+// isNonNegativeLocalVar reports whether the variable ident that the var spec
 // declares inside a function starts non-negative (its zero value, or a value
 // isNonNegativeStart accepts) and is only ever increased.
-func isNonNegativeLocalVar(spec *ast.ValueSpec, name string, fset *token.FileSet, content []byte) bool {
-	value, ok := specValue(spec, name)
+func isNonNegativeLocalVar(spec *ast.ValueSpec, ident *ast.Ident, idx *FileIndex) bool {
+	value, ok := specValue(spec, ident.Name)
 
-	return ok && (value == nil || isNonNegativeStart(value, content)) &&
-		isLocal(fset, content, spec) && isOnlyIncreased(fset, content, spec, name)
+	return ok && (value == nil || isNonNegativeStart(value, idx)) &&
+		!idx.packageLevel[spec] && isOnlyIncreased(ident, idx)
 }
 
 // isNonNegativeStart reports whether value is a non-negative starting value
 // for a counter: a basic literal (a literal is never negative; a sign is a
 // unary expression), len or cap, or a call in nonNegativeFuncs or
 // nonNegativeMethods.
-func isNonNegativeStart(value ast.Expr, content []byte) bool {
+func isNonNegativeStart(value ast.Expr, idx *FileIndex) bool {
 	switch v := value.(type) {
 	case *ast.BasicLit:
 		return true
 	case *ast.CallExpr:
-		return isNonNegativeCall(v, content)
+		return isNonNegativeCall(v, idx)
 	default:
 		return false
 	}
@@ -677,33 +733,15 @@ func definedValue(assign *ast.AssignStmt, name string) ast.Expr {
 	return nil
 }
 
-// isLocal reports whether the var spec decl is declared inside a function, so
-// every write to it is in this file: it isn't one of the file's package-level
-// specs.
-func isLocal(fset *token.FileSet, content []byte, decl *ast.ValueSpec) bool {
-	file, reparsed := reparse(content)
-	packageLevel := map[int]bool{}
-
-	for _, d := range file.Decls {
-		if gen, ok := d.(*ast.GenDecl); ok {
-			for _, spec := range gen.Specs {
-				packageLevel[reparsed.Position(spec.Pos()).Offset] = true
-			}
-		}
-	}
-
-	return !packageLevel[fset.Position(decl.Pos()).Offset]
-}
-
 // increases are the writes that can only make a variable larger: name++ and
 // name += a literal.
 var increases = map[token.Token]bool{token.INC: true, token.ADD_ASSIGN: true}
 
-// isOnlyIncreased reports whether every write content makes to the variable
-// name that def declares, outside def itself, increases it: name++ or
-// name += a literal (never negative, see isNonNegativeStart).
-func isOnlyIncreased(fset *token.FileSet, content []byte, def ast.Node, name string) bool {
-	for _, write := range writesAfterDefinition(fset, content, def, name) {
+// isOnlyIncreased reports whether every write to ident after its definition
+// increases it: name++ or name += a literal (never negative, see
+// isNonNegativeStart).
+func isOnlyIncreased(ident *ast.Ident, idx *FileIndex) bool {
+	for _, write := range idx.writesOf(ident) {
 		switch w := write.(type) {
 		case *ast.IncDecStmt:
 			if !increases[w.Tok] {
@@ -719,64 +757,6 @@ func isOnlyIncreased(fset *token.FileSet, content []byte, def ast.Node, name str
 	}
 
 	return true
-}
-
-// writesAfterDefinition returns the statements and expressions in content that
-// write the variable name that def declares, other than def itself: assigned
-// (also by a later := or a range clause), incremented, decremented or its
-// address taken. The file is parsed again because a mutagen only sees the node
-// it mutates.
-func writesAfterDefinition(fset *token.FileSet, content []byte, def ast.Node, name string) []ast.Node {
-	defOffset := fset.Position(def.Pos()).Offset
-	file, reparsed := reparse(content)
-
-	var writes []ast.Node
-
-	// In the new tree, def is the declaration at the same offset.
-	ast.Inspect(file, func(n ast.Node) bool {
-		for _, target := range writeTargets(n) {
-			ident, ok := target.(*ast.Ident)
-			if !ok || ident.Name != name || ident.Obj == nil {
-				continue
-			}
-
-			decl, ok := ident.Obj.Decl.(ast.Node)
-			if ok && reparsed.Position(decl.Pos()).Offset == defOffset && n != decl {
-				writes = append(writes, n)
-			}
-		}
-
-		return true
-	})
-
-	return writes
-}
-
-// reparse parses content again, caching the last result: a mutagen only sees
-// the node it mutates, and the checks above need the whole file. content was
-// parsed once already, so this can't fail.
-func reparse(content []byte) (*ast.File, *token.FileSet) {
-	reparseCache.Lock()
-	defer reparseCache.Unlock()
-
-	// The cache starts with nil content; gooze only mutates files that parse,
-	// so content is never empty.
-	if !bytes.Equal(reparseCache.content, content) {
-		fset := token.NewFileSet()
-		file, _ := parser.ParseFile(fset, "", content, 0)
-		reparseCache.content, reparseCache.file, reparseCache.fset = content, file, fset
-	}
-
-	return reparseCache.file, reparseCache.fset
-}
-
-// reparseCache holds the last file reparse parsed.
-var reparseCache struct {
-	sync.Mutex
-
-	content []byte
-	file    *ast.File
-	fset    *token.FileSet
 }
 
 // writeTargets returns the expressions n writes to. A range clause's key and
@@ -803,29 +783,9 @@ func writeTargets(n ast.Node) []ast.Expr {
 // starts at or below its bound and steps by one can't jump past the bound, so
 // "i < bound" behaves as "i != bound" (see countsUpTo); counting down to 0,
 // "i > 0" behaves as "i != 0" (see countsDownTo0).
-func countingLoopMutantOp(expr *ast.BinaryExpr, fset *token.FileSet, content []byte) token.Token {
-	file, reparsed := reparse(content)
-	offset := fset.Position(expr.Pos()).Offset
-
-	var loop *ast.ForStmt
-
-	var cond *ast.BinaryExpr
-
-	// In the new tree, expr is the conjunct of a for condition at the same
-	// offset.
-	ast.Inspect(file, func(n ast.Node) bool {
-		if f, ok := n.(*ast.ForStmt); ok {
-			for _, c := range conjuncts(f.Cond) {
-				if loop == nil && reparsed.Position(c.Pos()).Offset == offset {
-					loop, cond = f, c
-				}
-			}
-		}
-
-		return loop == nil
-	})
-
-	if loop == nil || !countsToBound(loop, cond, reparsed, content) {
+func countingLoopMutantOp(expr *ast.BinaryExpr, idx *FileIndex) token.Token {
+	loop := idx.loops[expr]
+	if loop == nil || !countsToBound(loop, expr, idx) {
 		return token.ILLEGAL
 	}
 
@@ -858,12 +818,12 @@ func conjuncts(cond ast.Expr) []*ast.BinaryExpr {
 // a counter of loop with its bound: "v < bound" or "bound > v" counting up
 // from 0 (see countsUpTo), or "v > 0" or "0 < v" counting down (see
 // countsDownTo0).
-func countsToBound(loop *ast.ForStmt, cond *ast.BinaryExpr, fset *token.FileSet, content []byte) bool {
+func countsToBound(loop *ast.ForStmt, cond *ast.BinaryExpr, idx *FileIndex) bool {
 	switch cond.Op {
 	case token.LSS:
-		return countsUpTo(loop, cond.X, cond.Y, fset, content) || countsDownTo0(loop, cond.Y, cond.X, fset, content)
+		return countsUpTo(loop, cond.X, cond.Y, idx) || countsDownTo0(loop, cond.Y, cond.X, idx)
 	case token.GTR:
-		return countsUpTo(loop, cond.Y, cond.X, fset, content) || countsDownTo0(loop, cond.X, cond.Y, fset, content)
+		return countsUpTo(loop, cond.Y, cond.X, idx) || countsDownTo0(loop, cond.X, cond.Y, idx)
 	default:
 		return false
 	}
@@ -873,23 +833,23 @@ func countsToBound(loop *ast.ForStmt, cond *ast.BinaryExpr, fset *token.FileSet,
 // step of +1 per iteration of loop (see stepsOnce), and bound never drops
 // below the counter: a literal, len or cap of a variable that is never
 // written, or a variable isNonNegativeVar accepts, which only grows.
-func countsUpTo(loop *ast.ForStmt, counter, bound ast.Expr, fset *token.FileSet, content []byte) bool {
+func countsUpTo(loop *ast.ForStmt, counter, bound ast.Expr, idx *FileIndex) bool {
 	v, ok := counter.(*ast.Ident)
 	if !ok || v.Obj == nil {
 		return false
 	}
 
 	start, ok := counterStart(v)
-	if !ok || !isZero(start) || !stepsOnce(loop, v, token.INC, token.ADD_ASSIGN, fset, content) {
+	if !ok || !isZero(start) || !stepsOnce(loop, v, token.INC, token.ADD_ASSIGN, idx) {
 		return false
 	}
 
-	return isStableBound(bound, fset, content)
+	return isStableBound(bound, idx)
 }
 
 // countsDownTo0 reports whether zero is 0 and counter starts non-negative and
 // its only write is one step of -1 per iteration of loop (see stepsOnce).
-func countsDownTo0(loop *ast.ForStmt, counter, zero ast.Expr, fset *token.FileSet, content []byte) bool {
+func countsDownTo0(loop *ast.ForStmt, counter, zero ast.Expr, idx *FileIndex) bool {
 	v, ok := counter.(*ast.Ident)
 	if !ok || v.Obj == nil || !isZero(zero) {
 		return false
@@ -897,7 +857,7 @@ func countsDownTo0(loop *ast.ForStmt, counter, zero ast.Expr, fset *token.FileSe
 
 	start, ok := counterStart(v)
 
-	return ok && start != nil && isNonNegativeStart(start, content) && stepsOnce(loop, v, token.DEC, token.SUB_ASSIGN, fset, content)
+	return ok && start != nil && isNonNegativeStart(start, idx) && stepsOnce(loop, v, token.DEC, token.SUB_ASSIGN, idx)
 }
 
 // counterStart returns the value the counter v is defined with by := or a
@@ -943,9 +903,8 @@ func isLiteral(e ast.Expr, value string) bool {
 // declaration, and it is v++ (or v--, per inc) or v += 1 (v -= 1, per add):
 // either loop's post statement or a statement in loop's body that no nested
 // loop or function literal repeats.
-func stepsOnce(loop *ast.ForStmt, v *ast.Ident, inc, add token.Token, fset *token.FileSet, content []byte) bool {
-	decl, _ := v.Obj.Decl.(ast.Node)
-	writes := writesAfterDefinition(fset, content, decl, v.Name)
+func stepsOnce(loop *ast.ForStmt, v *ast.Ident, inc, add token.Token, idx *FileIndex) bool {
+	writes := idx.writesOf(v)
 
 	if len(writes) != 1 || !isStep(writes[0], inc, add) {
 		return false
@@ -1002,7 +961,7 @@ func isOncePerIteration(body *ast.BlockStmt, stmt ast.Node) bool {
 // isStableBound reports whether bound never drops below a counter that
 // started at 0: a literal, len or cap of a variable that is never written, or
 // a variable isNonNegativeVar accepts.
-func isStableBound(bound ast.Expr, fset *token.FileSet, content []byte) bool {
+func isStableBound(bound ast.Expr, idx *FileIndex) bool {
 	switch b := bound.(type) {
 	case *ast.BasicLit:
 		return true
@@ -1012,11 +971,9 @@ func isStableBound(bound ast.Expr, fset *token.FileSet, content []byte) bool {
 			return false
 		}
 
-		decl, _ := arg.Obj.Decl.(ast.Node)
-
-		return len(writesAfterDefinition(fset, content, decl, arg.Name)) == 0
+		return len(idx.writesOf(arg)) == 0
 	case *ast.Ident:
-		return isNonNegativeVar(b, fset, content)
+		return isNonNegativeVar(b, idx)
 	default:
 		return false
 	}

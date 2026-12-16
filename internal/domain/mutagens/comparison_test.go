@@ -259,9 +259,10 @@ func TestGenerateComparisonMutations_SkipsEquivalentMutantsAgainstTypeBounds(t *
 			}
 
 			var mutations []m.Mutation
+			facts := Facts{Index: NewFileIndex(file)}
 
 			ast.Inspect(file, func(n ast.Node) bool {
-				mutations = append(mutations, GenerateComparisonMutations(n, fset, []byte(src), rpt.Source{})...)
+				mutations = append(mutations, GenerateComparisonMutationsWith(n, fset, []byte(src), rpt.Source{}, facts)...)
 				return true
 			})
 
@@ -295,7 +296,7 @@ func rangeKeyMutants(t *testing.T, body string, indexed ...string) []string {
 	file, err := parser.ParseFile(fset, "test.go", code, parser.AllErrors)
 	require.NoError(t, err)
 
-	facts := Facts{Indexed: map[[2]int]bool{}}
+	facts := Facts{Indexed: map[[2]int]bool{}, Index: NewFileIndex(file)}
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		if r, ok := n.(*ast.RangeStmt); ok {
