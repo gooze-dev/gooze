@@ -23,7 +23,7 @@ permissions:
   packages: read           # pull the baseline from GHCR
 
 env:
-  GOOZE_VERSION: v1.8.0
+  GOOZE_VERSION: v1.9.0
   REPORTS_REF: ghcr.io/${{ github.repository }}/gooze-reports:main
   GOOZE_REGISTRY_USERNAME: ${{ github.actor }}
   GOOZE_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
