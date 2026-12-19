@@ -62,7 +62,7 @@ var excludePatterns []string
 func init() {
 	configureRootFlags(rootCmd)
 
-	ui = controller.NewUI(rootCmd, term.IsTerminal(os.Stdout.Fd()))
+	ui = controller.NewUI(rootCmd, term.IsTerminal(os.Stdout.Fd()), term.IsTerminal(os.Stdin.Fd()))
 }
 
 // UI returns the user interface the commands report to, for main to wire
