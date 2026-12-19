@@ -1,9 +1,6 @@
 package controller
 
 import (
-	"io"
-	"os"
-
 	"github.com/spf13/cobra"
 )
 
@@ -17,24 +14,4 @@ func NewUI(cmd *cobra.Command, useTTY bool) UI {
 	}
 
 	return NewSimpleUI(cmd)
-}
-
-// IsTTY checks if the given writer is a terminal (TTY).
-// Returns true if the output is an interactive terminal.
-// Returns false if the output is redirected to a file or pipe.
-func IsTTY(w io.Writer) bool {
-	// Check if writer is a *os.File
-	file, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-
-	// Get file info
-	fileInfo, err := file.Stat()
-	if err != nil {
-		return false
-	}
-
-	// Check if it's a character device (terminal)
-	return (fileInfo.Mode() & os.ModeCharDevice) != 0
 }

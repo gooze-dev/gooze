@@ -11,6 +11,7 @@ import (
 
 	"log/slog"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -61,7 +62,7 @@ var excludePatterns []string
 func init() {
 	configureRootFlags(rootCmd)
 
-	ui = controller.NewUI(rootCmd, controller.IsTTY(os.Stdout))
+	ui = controller.NewUI(rootCmd, term.IsTerminal(os.Stdout.Fd()))
 }
 
 // UI returns the user interface the commands report to, for main to wire
